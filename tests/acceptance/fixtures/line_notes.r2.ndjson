@@ -1,0 +1,5 @@
+{"op":"upsert","data":{"order_id":"A","line_no":1,"note":null,"enabled":true,"ratio":"9.9999999999999999999999999999999999999"}}
+{"op":"upsert","data":{"order_id":"a","line_no":1,"note":null,"enabled":false,"ratio":"0.0000000000000000000000000000000000000"}}
+{"op":"delete","data":{"order_id":"A ","line_no":1}}
+{"op":"upsert","data":{"order_id":"é","line_no":-9223372036854775808,"note":null,"enabled":true,"ratio":"-0.0000000000000000000000000000000000001"}}
+{"op":"upsert","data":{"order_id":"A","line_no":1,"note":"set","enabled":true,"ratio":"9.9999999999999999999999999999999999999"}}

@@ -1,0 +1,88 @@
+# ADSO verification
+
+On December 9, 2026, the dbt 2.0.17 CLI generated the model files, built the models and ran the package operations on a local DuckDB file and a live Snowflake account. The same hand-authored input files and expected results drove both warehouse runs. The Snowflake tests ran in a disposable schema. After verification, a catalog lookup confirmed that the schema had been dropped.
+
+## Version 0.3 row timestamps
+
+Version 1.0.0 releases the row-timestamp implementation verified as version 0.3.
+
+The dbt acceptance tests compare inbound times with the accepted package, active times with the last effective change for each business key, and every timestamp in the generated change log and bounded SQL delta with its activation receipt. They also compare JSON deltas with the original hand-authored fixtures. [Runnable acceptance suite](../tests/acceptance/README.md)
+
+The final suite passed on DuckDB and Snowflake with dbt 2.0.17, including a full consumer `dbt build`. Separate Snowflake connections compared every active value and change image from the physical tables and generated views with the fixtures. All seven active timestamps matched the most recent effective change for their keys and all 21 image timestamps matched their own request's receipt.
+
+| ADSO | Activated requests | Active keys | Change images | Queued rows | Timestamp mismatches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `order_lines` | 7 | 2 | 10 | 0 | 0 |
+| `line_notes` | 4 | 5 | 11 | 0 | 0 |
+
+An independent DuckDB test forced a constraint failure after activation had stamped its receipt and written change images. A new connection saw the initial receipt, active rows, inbound rows, images and checkpoint. After retry, only the corrected key got a new timestamp. A separate migration test recovered stored instants from receipts with UTC+05:30 and UTC−05:00 offsets and read them from an America/New_York session.
+
+On Snowflake, the original 0.1 and 0.2 packages created active and queued data. The 0.3 migration resumed with one physical column already added, then ran a second time with identical results. A queued one-step load recovered its known time. A completed multipart load with no per-package timestamp kept `NULL` on its queued row. Historical receipts with UTC−08:00 offsets supplied the exact instants shown in UTC on all three row surfaces. A no-change activation on a 0.1 key preserved its unknown timestamp. A subsequent correction recorded both images and stamped the active key.
+
+The following rows came from the generated Snowflake change-log view for item `A`. Request 5 received its deletion at `2026-12-09T18:20:46.465000Z`. Its change image records when activation removed the key. Retrying the load and activation and rebuilding the models preserved all four rows and times.
+
+| Request sequence | Image | Item | Value | Activation time (UTC) |
+| ---: | --- | --- | ---: | --- |
+| 1 | new | A | 10 | `2026-12-09T18:15:41.352000Z` |
+| 2 | before | A | 10 | `2026-12-09T18:16:04.026000Z` |
+| 2 | after | A | 30 | `2026-12-09T18:16:04.026000Z` |
+| 5 | delete | A | 30 | `2026-12-09T18:21:02.549000Z` |
+
+Two additional Snowflake cases checked ordering and transaction failure.
+
+- A one-step load delivered 1,000 rows with one receive timestamp. Item `P1` appeared at ordinals 1, 99 and 823. Activation published 998 distinct keys. The change log for `P1` reported ordinal 823 and value 3, and its active row carried the activation time `2026-12-09T18:23:44.376000Z`.
+- A required extra column on an empty active table forced an insert failure late in activation. An independent connection found the original receive time, a null activation time, the queued row, zero new images and the original checkpoint and guard. After removing the test constraint, the same request produced one active row stamped with its receipt time.
+
+Four GPT-6.2 Sol specialists reviewed the warehouse writes and migration, the generator and SQL readers, and the acceptance cases. The DuckDB reviewer reproduced a late rollback. The dbt/Snowflake reviewer found an editor-save race during generation. The corrected generator preserves edits and recovers after an interruption even when dbt must resolve a downstream `ref()`. The SAP reviewer checked key-based publication and request completion against the SAP lifecycle. The test reviewer independently ran the 0.1 and 0.2 upgrade regressions, including a multipart request resumed across the upgrade.
+
+## Version 0.2 logical-load verification
+
+| Test | Observed result |
+| --- | --- |
+| Partial load across Snowflake sessions | Two clients submitted the first package of `truck42` simultaneously and received the same receipt. An independent connection saw one row for that package. With `truck42` still `Writing`, activation rejected it and the later completed `truck43`. Active rows, change images and checkpoint all remained zero. |
+| Explicit close and activation | An early finish expecting two packages failed. After the second package committed, Snowflake showed rows 1 and 2 carrying the same ID `truck42` and sequence 1. Finish set `loaded_at` to `2026-12-09T17:24:06.412000Z`. Activation set `activated_at` to `2026-12-09T17:24:11.466000Z` and published the final value for the repeated key. |
+| Upgrade with live data | The original dbt package created an ADSO, activated its first request and left the second queued on Snowflake. The upgraded package replayed the pending receipt, backfilled the queued row's ID, and activated it with the original before and after images. Older timestamps remained null. Independent DuckDB tests exercised the same two receipt states and rejected an unmappable inbound row. |
+| Read-only status before upgrade | On both engines, the new status command read the two prior-version requests before any migration. It returned the queued request as eligible, the activated request as ineligible, and null historical times. The column catalog remained identical. A separate Snowflake query also confirmed the writer guard stayed at epoch 5. |
+| Black-box suite on DuckDB and Snowflake | Both passed one-step and multipart loads, an empty middle package, empty loads, digest conflicts, missed packages, repeat finish, durable retries and cross-object isolation. The suite read request IDs from physical inbound tables and their generated views. |
+| Independent Snowflake readback | Across the two objects, all eleven completed requests had load and activation timestamps and both inbound queues were empty. A separate Snowflake CLI connection compared every active row and ordered change image against the hand-authored fixtures for both physical tables and generated views. |
+| Example activation-job query | On DuckDB the documented SQL returned zero rows while the oldest load was open, then its ID after finish, the following ID after the first activation, and zero rows after both had activated. |
+
+| ADSO | Completed requests, including empty loads | Final checkpoint | Active rows | Ordered images |
+| --- | ---: | --- | ---: | ---: |
+| `order_lines` | 7 | `order_lines@7` | 2 | 10 |
+| `line_notes` | 4 | `line_notes@4` | 5 | 11 |
+
+Four GPT-6.2 Sol specialists reviewed the design and the implementation across physical storage, request operations and acceptance tests. The DuckDB reviewer checked migration rollback and read-only legacy monitoring. The dbt/Snowflake reviewer checked DDL ordering, transaction gates and the scheduler query. The SAP reviewer matched the explicit producer completion to the ADSO write interface. The tester validated partial, complete, retried and migrated loads using separate dbt invocations. [Runnable acceptance suite](../tests/acceptance/README.md)
+
+## Version 0.1 warehouse results
+
+Each fixture request was loaded and activated through separate dbt commands. The suite also loaded and activated one empty request per object. Both warehouses produced these results.
+
+| ADSO | Fixture requests | Empty requests | Active rows | Ordered change images | Final checkpoint |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `order_lines` | 6 | 1 | 2 | 10 | `order_lines@7` |
+| `line_notes` | 2 | 1 | 5 | 11 | `line_notes@3` |
+
+- **Generation.** Each name produced three SQL files and one YAML file. dbt parsed the source dependencies, built the generated views, and resolved the active model through a downstream `ref()`. Generating the same name again preserved identical files. In a separate filesystem check, regenerating over an edited model preserved the edit and returned an error.
+- **Publication.** Loading left reporting and the delta checkpoint unchanged. Activating a later request first returned the earlier pending request ID. Repeated activations returned their original receipts. A full refresh with committed records and pending rows preserved physical state. A persistent delta view picked up new images without a rebuild.
+- **Data boundaries.** The expected results cover repeated changes to a composite key, unchanged values, explicit deletes, nullable text, case differences, trailing spaces, distinct Unicode spellings, both signed 64-bit endpoints and decimals with 38 digits of precision.
+- **Independent Snowflake readback.** After both objects completed, a separate Snowflake CLI connection read every active row and ordered image from the physical tables and the generated views. All four comparisons matched the fixture files for each object. Both inbound queues were empty.
+- **Concurrent Snowflake clients.** Two independent dbt processes loaded the same new request at the same time. Both returned sequence 1. Two simultaneous activations then returned the same receipt. An independent query after replay found one request, one active row, one image and checkpoint 1.
+- **DuckDB rollback.** An enforced unique index rejected the active-table write after change images were written. A fresh connection saw the old active rows, history, inbound queue and checkpoint. Removing the fault and retrying completed the request.
+- **Snowflake rollback.** A separate disposable ADSO had a required extra column on its empty active table. The production activation failed when inserting into that table. Independent reads before and after the failure matched exactly, including one pending row, the `Loaded` receipt, an empty change log, checkpoint zero and the writer guard. After removing the extra column, the same activation produced one active row, one image and checkpoint one.
+
+The runnable suite, fixture data and goldens are in [acceptance tests](../tests/acceptance/README.md). The [transaction smoke](../tests/dbt-smoke/README.md) isolates the transaction API from the package behavior.
+
+## Version 0.1 peer review
+
+The four specialists reviewed the generator and its dbt graph, the warehouse operations, and the black-box acceptance suite. The code-writing and code-review subagents used GPT-6.2 Sol. A separate software-engineering review covered the file writer and failure handling.
+
+| Specialist | Findings and verification |
+| --- | --- |
+| DuckDB | Verified collision rejection, ordered primary-key validation and the live upper bound of a persisted delta view. Replayed a late write failure from rendered activation SQL and confirmed rollback, retry and unchanged rows. Reviewed the acceptance checks against the production operations. |
+| dbt and Snowflake | Reproduced a destructive custom-alias collision under full refresh. Verified the fix rejects all three reserved aliases before materialization, while custom reporting names in a different schema build normally. Flagged manually reconstructed view names in the tests. The runner now uses `ref()`; Snowflake execution also uncovered a scripting assertion that was corrected and rerun. |
+| SAP functionality | Mapped the inbound, active and change-log behavior to the linked SAP material. Reviewed complete-key activation, FIFO publication, retry receipts and checkpointed extraction. Confirmed the documented scope and the test coverage for empty requests, pending rows and rollback. |
+| Black-box testing | Recomputed every expected image independently from the values before and after each request and the ordinal of its winning row. Checked both generated bundles, late rollback and cross-object isolation on DuckDB, including rejection of another object's cursor. |
+| Software engineering | Verified the file writer preserves edited files. Reproduced a failure when the caller configured dbt JSON logging, then verified generation with both JSON and default logging after the writer explicitly requested text output. Independently induced and checked a late DuckDB rollback. |
+
+The package's supported write adapters are DuckDB and Snowflake. The [adapter plan](adso-dbt-design.md) lists the transaction and type requirements for extending that support.

@@ -1,0 +1,2 @@
+{"op":"delete","data":{"order_id":"A","line_no":2}}
+{"op":"delete","data":{"order_id":"absent","line_no":99}}

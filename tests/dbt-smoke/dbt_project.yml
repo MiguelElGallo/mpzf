@@ -1,0 +1,6 @@
+name: mpzf_probe
+version: 0.1.0
+config-version: 2
+profile: mpzf_probe
+require-dbt-version: [">=2.0.0", "<3.0.0"]
+macro-paths: ["macros"]

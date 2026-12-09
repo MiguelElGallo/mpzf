@@ -1,0 +1,20 @@
+name: mpzf_example
+version: '1.0.0'
+config-version: 2
+profile: mpzf_example
+model-paths: [models]
+
+vars:
+  mpzf_adsos:
+    order_lines:
+      primary_key: [order_id, line_no]
+      columns:
+        - {name: order_id, type: text}
+        - {name: line_no, type: int64}
+        - {name: amount, type: 'decimal(12,2)'}
+    inventory:
+      primary_key: [sku]
+      columns:
+        - {name: sku, type: text}
+        - {name: quantity, type: int64}
+        - {name: description, type: text, nullable: true}

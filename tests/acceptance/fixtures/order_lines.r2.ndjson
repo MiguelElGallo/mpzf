@@ -1,0 +1,2 @@
+{"op":"upsert","data":{"order_id":"A","line_no":1,"amount":"115.00"}}
+{"op":"upsert","data":{"order_id":"A","line_no":1,"amount":"125.00"}}

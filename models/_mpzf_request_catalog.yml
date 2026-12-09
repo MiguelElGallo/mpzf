@@ -1,0 +1,14 @@
+version: 2
+
+sources:
+  - name: mpzf_request_catalog
+    database: "{{ target.database }}"
+    schema: "{{ target.schema }}"
+    quoting:
+      database: true
+      schema: true
+      identifier: true
+    tables:
+      - name: requests
+        identifier: _mpzf_requests
+        description: Request receipts shared by all ADSOs.

@@ -1,0 +1,28 @@
+version: 2
+
+sources:
+  - name: "mpzf_order_lines"
+    database: "{{ target.database }}"
+    schema: "{{ target.schema }}"
+    quoting:
+      database: true
+      schema: true
+      identifier: true
+    tables:
+      - name: "inbound"
+        identifier: "order_lines__inbound"
+        description: "Pending inbound rows for order_lines."
+      - name: "active"
+        identifier: "order_lines__active"
+        description: "Current active rows for order_lines."
+      - name: "change_log"
+        identifier: "order_lines__change_log"
+        description: "Activation change images for order_lines."
+
+models:
+  - name: "order_lines__inbound_view"
+    description: "Pending inbound rows for order_lines."
+  - name: "order_lines__active_view"
+    description: "Current active rows for order_lines."
+  - name: "order_lines__change_log_view"
+    description: "Activation change images for order_lines."

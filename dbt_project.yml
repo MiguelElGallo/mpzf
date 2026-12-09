@@ -1,0 +1,6 @@
+name: mpzf
+version: '1.0.0'
+config-version: 2
+profile: mpzf
+macro-paths: [macros]
+test-paths: [dbt-tests]
