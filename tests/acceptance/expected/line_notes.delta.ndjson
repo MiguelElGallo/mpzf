@@ -1,0 +1,12 @@
+{"type":"change","object":"line_notes","seq":1,"row":1,"part":0,"image":"new","data":{"order_id":"A","line_no":1,"note":null,"enabled":true,"ratio":"9.9999999999999999999999999999999999999"}}
+{"type":"change","object":"line_notes","seq":1,"row":2,"part":0,"image":"new","data":{"order_id":"a","line_no":1,"note":"lower","enabled":false,"ratio":"0.0000000000000000000000000000000000000"}}
+{"type":"change","object":"line_notes","seq":1,"row":3,"part":0,"image":"new","data":{"order_id":"A ","line_no":1,"note":"space","enabled":true,"ratio":"0.0000000000000000000000000000000000000"}}
+{"type":"change","object":"line_notes","seq":1,"row":4,"part":0,"image":"new","data":{"order_id":"é","line_no":-9223372036854775808,"note":null,"enabled":true,"ratio":"-0.0000000000000000000000000000000000001"}}
+{"type":"change","object":"line_notes","seq":1,"row":5,"part":0,"image":"new","data":{"order_id":"é","line_no":-9223372036854775808,"note":"decomposed","enabled":true,"ratio":"0.0000000000000000000000000000000000000"}}
+{"type":"change","object":"line_notes","seq":1,"row":6,"part":0,"image":"new","data":{"order_id":"A","line_no":9223372036854775807,"note":"last","enabled":false,"ratio":"1.0000000000000000000000000000000000000"}}
+{"type":"change","object":"line_notes","seq":2,"row":2,"part":0,"image":"before","data":{"order_id":"a","line_no":1,"note":"lower","enabled":false,"ratio":"0.0000000000000000000000000000000000000"}}
+{"type":"change","object":"line_notes","seq":2,"row":2,"part":1,"image":"after","data":{"order_id":"a","line_no":1,"note":null,"enabled":false,"ratio":"0.0000000000000000000000000000000000000"}}
+{"type":"change","object":"line_notes","seq":2,"row":3,"part":0,"image":"delete","data":{"order_id":"A ","line_no":1,"note":"space","enabled":true,"ratio":"0.0000000000000000000000000000000000000"}}
+{"type":"change","object":"line_notes","seq":2,"row":5,"part":0,"image":"before","data":{"order_id":"A","line_no":1,"note":null,"enabled":true,"ratio":"9.9999999999999999999999999999999999999"}}
+{"type":"change","object":"line_notes","seq":2,"row":5,"part":1,"image":"after","data":{"order_id":"A","line_no":1,"note":"set","enabled":true,"ratio":"9.9999999999999999999999999999999999999"}}
+{"type":"checkpoint","cursor":"line_notes@2"}

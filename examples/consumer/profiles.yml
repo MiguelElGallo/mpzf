@@ -1,0 +1,8 @@
+mpzf_example:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ env_var('MPZF_EXAMPLE_DATABASE', 'example.duckdb') }}"
+      schema: main
+      threads: 1

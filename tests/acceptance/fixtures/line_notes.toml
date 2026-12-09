@@ -1,0 +1,9 @@
+name = "line_notes"
+primary_key = ["order_id", "line_no"]
+columns = [
+  { name = "order_id", type = "text" },
+  { name = "line_no", type = "int64" },
+  { name = "note", type = "text", nullable = true },
+  { name = "enabled", type = "bool" },
+  { name = "ratio", type = "decimal(38,37)" },
+]

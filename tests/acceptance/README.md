@@ -1,0 +1,31 @@
+# dbt acceptance tests
+
+Run with Python 3.11 or newer and dbt 2 on `PATH`. The default run installs this package into a temporary consumer project, generates its models by ADSO name and exercises a new on-disk DuckDB database. Each dbt invocation opens its own connection.
+
+```sh
+python3 -B tests/acceptance/run.py
+```
+
+Use `--dbt /path/to/dbt` to select the executable. Use `--check-fixtures` to replay the hand-authored input and expected images without dbt.
+
+For Snowflake, point a configured dbt profile target at an empty, disposable schema. Repeat `--connection PROFILE[:TARGET]` to test multiple targets.
+
+```sh
+python3 -B tests/acceptance/run.py \
+  --profiles-dir /path/to/profiles \
+  --connection mpzf_test:snowflake
+```
+
+The runner writes tables and views in the selected schema. An external test target keeps its managed objects and history for inspection. Use a fresh schema for each rerun.
+
+The fixture check independently reconstructs active state from the request fixtures and compares it with replay of the expected change images.
+
+The warehouse run uses typed staged relations with explicit input ordinals. It checks invalid ordinals and null keys, durable load and activation retries, request ID conflicts, FIFO activation, cursor bounds, and an empty request for each ADSO. Direct SQL reads compare the exact active, inbound, and change-log contents in the physical tables and generated views. The tests compare each active timestamp and each generated change image timestamp with the receipt for the corresponding activation. For active records, the expected timestamp comes from the most recent effective change to the full business key. The runner checks the generated model's source dependencies, verifies that a persisted delta SQL view follows the committed checkpoint and returns the same image timestamps, and compares the JSON delta with the existing fixtures. A full refresh runs with existing active rows, history, and a pending request. A final unselected `dbt build` exercises the entire consumer project with both ADSOs installed.
+
+The multipart tests use separate dbt invocations to observe committed inbound rows before request completion. They check shared request IDs, global row ordinals, exact change images, finish totals, retry receipts, and status timestamps. Inbound timestamps match the one-step receipt or the observed window for the individual package. A package retains its original timestamp through append and finish retries. An unfinished request blocks later activation in its own ADSO. The other ADSO has an independent request with the same ID and sequence number. The suite also activates an empty multipart request and checks that its checkpoint advances.
+
+DuckDB also tests physical key order, rejection of a generated view alias that would collide with a managed table, and atomic activation failure. An enforced index makes a correction fail during the active table write, after the activation transaction has written change images. The test verifies the old active rows, history, checkpoint, and inbound queue before removing the index and retrying.
+
+The local run seeds separate DuckDB databases with the 0.1 and 0.2 table definitions. It checks request status and JSON history before provisioning, then compares the schema before and after those reads. On the original 0.1 tables, SQL delta returns a nullable timezone-aware activation column with null values and leaves the writer guard unchanged.
+
+After upgrading from 0.1, unknown historical timestamps stay null and the queued request activates with the expected images. After upgrading from 0.2, a queued one-step load recovers its recorded load timestamp and an older multipart load keeps null receive times. The runner resumes an open legacy multipart load, verifies that the new package carries its own receive time through replay and finish, and activates the combined rows into the expected change images. An active row whose latest effective change has an unknown activation time stays null even if the preceding change has a known time. The tests also verify that regeneration preserves an edited bundle and recovers an interrupted upgrade with a downstream changelog dependency.

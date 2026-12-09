@@ -1,0 +1,9 @@
+.dbt/
+.user.yml
+/dbt_packages/
+/logs/
+/target/
+/models/adsos/
+/package-lock.yml
+/*.duckdb
+/*.duckdb.wal
