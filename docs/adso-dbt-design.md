@@ -13,9 +13,25 @@ The unit of work is a **named ADSO**. A dbt project declares its columns and ord
 
 The Jinja macro produces the file bundle. The small file-writing command invokes that same macro, validates the output paths and places the files under the consumer project. The split follows dbt's code-generation convention. The files need to exist before dbt parses the model graph. [dbt-codegen](https://github.com/dbt-labs/dbt-codegen) · [dbt operations](https://docs.getdbt.com/reference/commands/run-operation)
 
-The registry accepts `text`, `int64`, `bool` and `decimal(p,s)`. Precision ranges from 1 through 38 and scale from 0 through the smaller of precision and 37. These bounds preserve the same declaration across both write adapters. Key columns must be non-null. The registry also supports nullable non-key fields.
+## Prepare a staging relation
 
-On Snowflake, use a session with `QUOTED_IDENTIFIERS_IGNORE_CASE=FALSE`. The package checks that setting before writing. Pass the stage database, schema and identifier with the exact spelling stored in the warehouse catalog. The package quotes them, as well as the stage columns `_mpzf_row`, `_mpzf_op` and the registered business columns. Downstream models should use dbt's `ref()` to resolve their configured database, schema and alias. [Snowflake identifier resolution](https://docs.snowflake.com/en/sql-reference/identifiers-syntax)
+The producer prepares a table or view that stays stable during the load. MPZF copies its rows to durable inbound storage. Use `stage_schema` and `stage_identifier` with the exact spelling in the catalog. `stage_database` defaults to the target database. Separate CLI calls need a relation that survives reconnecting. [DuckDB staging example](../examples/consumer/models/staging/stg_order_lines_r1.sql) · [Snowflake setup](snowflake.md)
+
+ADSO and business column names start with a lowercase ASCII letter and contain up to 63 lowercase letters, digits or underscores in total. Staging must contain exactly the registered business columns plus two technical columns. Quote each lowercase column name on Snowflake.
+
+| Registry type | DuckDB stage | Snowflake stage |
+| --- | --- | --- |
+| `text` | `VARCHAR` | `VARCHAR` |
+| `int64` | `BIGINT` | `NUMBER` with scale 0 and values in the signed 64-bit range |
+| `bool` | `BOOLEAN` | `BOOLEAN` |
+| `decimal(p,s)` | `DECIMAL(p,s)` | `NUMBER(p,s)` with matching precision and scale |
+
+Precision ranges from 1 through 38 and scale from 0 through the smaller of precision and 37. For example, declare `type: 'decimal(12,2)'` in YAML. Non-key columns default to required on upsert. Use `nullable: true` to make one optional.
+
+- `_mpzf_row` has type `int64`. Supply each integer from 1 through the package row count exactly once. Preserve that order on retries. MPZF offsets each package's numbers by the accepted row count so the greatest inbound ordinal wins for each complete key.
+- `_mpzf_op` has type `text`. An `upsert` supplies the full replacement row. A `delete` supplies every key field and a typed `NULL` for every non-key field. Each row needs a complete key. An active record stays in place if its key never appears in the delivery. Deleting an absent key produces zero images.
+
+The producer supplies a 64-digit hexadecimal SHA-256 digest of its immutable payload, including row order and operations. MPZF validates the format and compares it with a saved receipt on retry. It trusts the producer's digest. Reusing an accepted request or package ID with its original digest returns the receipt even if the stage has since changed. Give corrections a new request ID.
 
 ## What happens to a request
 
@@ -40,9 +56,48 @@ The shared `_mpzf_requests` table holds one row per `(object_name, request_id)`.
 
 Package numbers start at one and must be consecutive. Package-local row numbers also start at one. `_mpzf_request_parts` records the request-wide offset, row count and supplied digest for each accepted package. Replaying a committed package with the same digest returns its receipt, including after activation. A different digest for the same package fails. A producer closes the load with its expected totals, including `0` packages and `0` rows for an empty delivery.
 
-For an existing installation, pause old load and activation clients before upgrading them. Version 0.1 activators recognized only `Loaded` as pending and could otherwise skip a new `Writing` request. Provisioning fills in IDs on already queued rows from the existing receipt and sequence. A write to an older object can also trigger its upgrade. The read-only status and JSON delta operations can inspect older receipts and images before migration. [1.0.0 upgrade commands](../README.md#upgrade-an-existing-adso-to-100)
+When migrating from 0.1 or 0.2, pause old load and activation clients before upgrading them. Version 0.1 activators recognized only `Loaded` as pending and could otherwise skip a new `Writing` request. Provisioning fills in IDs on already queued rows from the existing receipt and sequence. A write to an older object can also trigger its upgrade. The read-only status and JSON delta operations can inspect older receipts and images before migration. [Upgrade from 0.1 or 0.2](../README.md#from-01-or-02)
 
 SAP's ADSO write interface documents both one-step writes and a caller-managed open, send-packages, close sequence. Its NDSO administration guide describes monitoring the load and selecting a completed load for activation. The state names, expected-count checks and per-object FIFO rule above are the package's implementation. [SAP ADSO write interface](https://help.sap.com/docs/SAP_BW4HANA/107a6e8a38b74ede94c833ca3b7b6f51/8127edbcf2fa488ba04dfc1751d5261d.html) · [SAP NDSO request management](https://help.sap.com/doc/ea232fa98d6d49bbbbab616287b541a2/2.0_corr/en-US/1c6a7e4fc71c4ad4a4926733599df4c7.html)
+
+## Recover an interrupted load
+
+Read `mpzf_request_status` with the original ADSO name and request ID. For a `Writing` request, compare `parts` and `input_rows` with the producer's manifest. Inspect the accepted package receipts in the target schema if the last append timed out.
+
+```sql
+select part, sha256, first_row, input_rows
+from "_mpzf_request_parts"
+where object_name = 'order_lines' and request_id = 'delivery_42'
+order by part
+```
+
+Replay an uncertain append with its original part number and digest, or resume at the next consecutive part. Supply the producer's original totals to `mpzf_finish_load`. Using the observed partial counts could publish an incomplete delivery. Use `0` packages and `0` rows only for a genuinely empty delivery. Once `Loaded` and first in the queue, activate the original ID. For `Activated`, replaying activation returns the saved result.
+
+An unfinished request stays open until the producer completes it. If input is lost, pause that ADSO's producer and recover the original data before continuing. Later requests for that ADSO wait in sequence. Other ADSOs have independent queues. Writers in a schema all update `_mpzf_guard`, so overlapping writes can contend. Retry failed transactions with their original IDs. [Request operations](../macros/requests.sql) · [Transaction guard](../macros/transactions.sql)
+
+## Consume a delta safely
+
+Keep one cursor per consumer, environment, database, schema and ADSO. Start at sequence zero. The first successful activation of each request advances the object's checkpoint, including empty requests and unchanged data. Replaying a committed activation returns the original receipt.
+
+Process images in `(_mpzf_seq, _mpzf_row, _mpzf_part)` order. For an update, position `0` holds the previous value and position `1` the replacement. A `new` or `delete` uses only position `0`. Values retain their stored signs. Deleting an active key preserves its previous business values in history, so include the journal in your access and retention policy.
+
+For a repeatable SQL export, first read the committed upper bound in the ADSO's database and schema. Stop if the query returns no ready object or a value below your saved cursor.
+
+```sql
+select checkpoint
+from "_mpzf_objects"
+where object_name = 'order_lines' and state = 'Ready'
+```
+
+If the saved cursor is 1 and the query returns 2, the following dbt model reads the interval `(1, 2]`.
+
+```sql
+{{ mpzf.mpzf_delta_sql('order_lines', after_seq=1, through_seq=2) }}
+```
+
+`through_seq` is a SQL filter. Supplying a future upper bound and saving it as progress can skip changes when that sequence eventually activates. Save only the observed committed bound after the destination has accepted the whole interval. Commit the cursor with the changes or deduplicate retries by object and image identity. Save a newer checkpoint even if the interval produced zero images. The highest image sequence can lag the checkpoint. For a live view, omit `through_seq` so each query reads the current committed bound.
+
+For small CLI exports, `mpzf_delta` checks both bounds against the committed checkpoint. With `--log-format text --log-level info`, parse the JSON after each `MPZF_RESULT ` marker. Require a successful exit and the terminal `checkpoint` record before saving progress. Equal bounds return just the checkpoint. Use a parser that preserves 64-bit integers for `seq`, `row` and `int64` fields. Decimals arrive as strings. The log includes complete business values, so restrict access to CLI output and dbt logs. For activation times use the change-log view or the SQL macro. [CLI example](../examples/consumer/README.md#read-the-change-log) · [Delta macros](../macros/delta.sql)
 
 ## Row timestamps
 
