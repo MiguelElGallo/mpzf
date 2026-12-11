@@ -1,8 +1,15 @@
-# Consumer dbt project
+# Load and activate order lines on DuckDB
 
-This example installs the local `mpzf` package and registers two objects in
-`dbt_project.yml`. `order_lines` uses the composite key `order_id, line_no`.
-`inventory` uses the single key `sku`.
+Start with two order lines. Send two corrections for one line and delete the
+other. You can see what reports return while the delivery is open, which
+value wins, and what the next delta contains.
+
+## Set up DuckDB
+
+Run the commands from `examples/consumer` in a checkout of this repository.
+Use Python 3.10+ on macOS or Linux. Start with a fresh `example.duckdb` for
+the exact sequences shown here. To repeat the walkthrough from scratch,
+choose a new file path in `MPZF_EXAMPLE_DATABASE`.
 
 To set up the dbt version used in the acceptance runs, create a local Python
 environment in this directory. Skip this step if the dbt 2 CLI is already
@@ -14,99 +21,152 @@ python3 -m venv .venv
 python -m pip install 'dbt==2.0.17'
 ```
 
-From this directory, with dbt 2 and Python 3.10+ on macOS or Linux:
+Use `dbt show` for the queries below. The tested dbt 2.0.17 installation
+used DuckDB 2.0.1. Older standalone DuckDB clients can reject the file format.
+
+Install the local package and generate the models for the composite key
+`order_id, line_no`. The profile uses DuckDB's existing `main` schema.
 
 ```sh
-export MPZF_EXAMPLE_DATABASE="$PWD/example.duckdb"
+export MPZF_EXAMPLE_DATABASE="${MPZF_EXAMPLE_DATABASE:-$PWD/example.duckdb}"
 dbt deps --profiles-dir .
 python3 ../../scripts/generate_adso.py order_lines --profiles-dir .
-dbt run-operation mpzf_create_registered --profiles-dir . --args '{name: order_lines}'
+dbt run-operation mpzf.mpzf_create_registered --profiles-dir . --args '{name: order_lines}'
 dbt build --profiles-dir . --select tag:mpzf_adso_order_lines
 ```
 
-Generate and build the second object by replacing `order_lines` with
-`inventory` in the last three commands. The generated object directory
-contains three view models and a YAML file declaring all three sources
-and model descriptions. dbt builds views over the physical tables, so
-rebuilding the views preserves the inbound queue, active rows and change log.
-Custom aliases may use other names. ADSO table names and package metadata
-names are reserved across schemas, including case variants.
+The build exposes the three durable tables through views. The example also
+registers `inventory` with the single key `sku`. To create it, replace
+`order_lines` with `inventory` in the last three commands. [Registry](dbt_project.yml) · [Reserved storage names](../../README.md#use-it-in-an-existing-dbt-project)
 
-The Python command runs the native `generate_adso` macro and installs the
+The Python command runs the native `mpzf.generate_adso` macro and installs the
 bundle under the current project's `models/adsos/<name>/`. Pass
 `--project-dir` to target another project, and use `--target`, `--profile`,
 `--profiles-dir` or `--dbt` as needed. An identical bundle is a no-op.
-For an untouched 0.1 or 0.2 bundle, rerunning the generator updates just
-the change-log SQL. When files contain custom edits, move the existing
-directory outside the project's model paths, regenerate, and merge your edits. Keep
-`models` in the consumer's `model-paths`.
+For customized models, preview the bundle and merge changes in place so
+dbt can resolve downstream references. [Upgrade instructions](../../README.md#upgrade-to-101)
 
 To inspect the bundle without writing files, run the macro directly.
 
 ```sh
-dbt run-operation generate_adso --profiles-dir . --args '{name: order_lines}'
+dbt run-operation mpzf.generate_adso --profiles-dir . --args '{name: order_lines}' --log-format text
 ```
 
 It prints a single `MPZF_ADSO_BUNDLE` line carrying the JSON file bundle.
-Generation reads the registry and writes project files without provisioning
-database objects. The separate `mpzf_create_registered` operation provisions
-the physical tables from the same registry entry. The example uses an empty
-local DuckDB database so all three views start empty.
 
 ## Stage and activate example rows
 
-After provisioning and building `order_lines`, build the two-row staging
-fixture, load it into the queue, then activate it.
+The staging table is producer input. It has a stable, one-based `_mpzf_row`,
+an `_mpzf_op` and the business columns. `mpzf_load` copies this sealed input
+to the inbound queue and marks request `r1` as `Loaded`. Inspect the two
+inbound rows before publishing them. [First staging model](models/staging/stg_order_lines_r1.sql)
 
 ```sh
 dbt build --profiles-dir . --select stg_order_lines_r1
-dbt run-operation mpzf_load --profiles-dir . \
+dbt run-operation mpzf.mpzf_load --profiles-dir . \
   --args '{name: order_lines, request_id: r1, sha256: "5e2290213f0263020305058affebf05319a2f4ac19e604d26a450e0f300ee233", stage_schema: main, stage_identifier: stg_order_lines_r1}'
-dbt run-operation mpzf_activate --profiles-dir . \
+dbt show --profiles-dir . --limit 5 --inline "select * from {{ ref('order_lines__inbound_view') }}"
+dbt run-operation mpzf.mpzf_activate --profiles-dir . \
   --args '{name: order_lines, request_id: r1}'
-dbt show --profiles-dir . --select order_lines__active_view --limit 5
+dbt show --profiles-dir . --limit 5 --inline "select * from {{ ref('order_lines__active_view') }}"
 ```
 
-The example SHA-256 identifies the fixed fixture. In a real load, use the
-digest of the immutable source payload.
+The activation returns `order_lines@1`. Active now contains `(A, 1)` at
+`100.00` and `(A, 2)` at `9.00`. Both rows have left inbound. The SHA-256
+values in this walkthrough identify the two staging SQL files. In a pipeline,
+use the digest of each immutable source payload. MPZF compares the digest
+you supply with saved receipts and trusts the producer to identify the data.
 
 ## Write one logical load in packages
 
-After building the staging model above, try this in the same project. Use
-`delivery_42` as the request ID for every package in the delivery. Keep
-each package's staging relation immutable during its append.
+Start a second delivery using `delivery_42` as the shared request ID.
+Package 1 repeats the initial two rows. Package 2 corrects line 1 twice and
+deletes line 2. A delete supplies the key and a typed `NULL` for each
+non-key column. [Second staging model](models/staging/stg_order_lines_r2.sql)
 
 ```sh
-dbt run-operation mpzf_begin_load --profiles-dir . \
+dbt build --profiles-dir . --select stg_order_lines_r2
+dbt run-operation mpzf.mpzf_begin_load --profiles-dir . \
   --args '{name: order_lines, request_id: delivery_42}'
-dbt run-operation mpzf_append_load --profiles-dir . \
+dbt run-operation mpzf.mpzf_append_load --profiles-dir . \
   --args '{name: order_lines, request_id: delivery_42, part: 1, sha256: "5e2290213f0263020305058affebf05319a2f4ac19e604d26a450e0f300ee233", stage_schema: main, stage_identifier: stg_order_lines_r1}'
-dbt run-operation mpzf_request_status --profiles-dir . \
+dbt run-operation mpzf.mpzf_append_load --profiles-dir . \
+  --args '{name: order_lines, request_id: delivery_42, part: 2, sha256: "ecf43bec5d78a0a1794d90905e7be357b80539a04a44ca81320165141a0eeb4f", stage_schema: main, stage_identifier: stg_order_lines_r2}'
+dbt run-operation mpzf.mpzf_request_status --profiles-dir . \
   --args '{name: order_lines, request_id: delivery_42}'
+dbt show --profiles-dir . --limit 5 --inline "select * from {{ ref('order_lines__inbound_view') }}"
+dbt show --profiles-dir . --limit 5 --inline "select * from {{ ref('order_lines__active_view') }}"
 ```
 
-Both inbound rows now have `_mpzf_request_id = 'delivery_42'`. Status is
-`Writing`, `loaded_at` is null, and activation is blocked. For a second
-package use `part: 2` with its own stage and digest. Each package numbers
-its input rows from one. The package writer assigns consecutive row
-numbers within the full load.
+Both stages number rows from one. Inbound assigns **one sequence of row
+numbers across the delivery**. All five rows share the request ID `delivery_42`
+and `_mpzf_seq = 2`. The greatest `_mpzf_row` for each
+complete key wins, regardless of the order the query displays.
 
-The example delivery contains one package with two rows. Close it once
-the producer has sent the whole delivery.
+| Package | Stage row | Inbound row | Key | Operation | Amount |
+| ---: | ---: | ---: | --- | --- | ---: |
+| 1 | 1 | 1 | A, 1 | upsert | 100.00 |
+| 1 | 2 | 2 | A, 2 | upsert | 9.00 |
+| 2 | 1 | 3 | A, 1 | upsert | 115.00 |
+| 2 | 2 | **4** | A, 1 | upsert | 125.00 |
+| 2 | 3 | **5** | A, 2 | delete | `NULL` |
+
+Status is `Writing`, `loaded_at` is null and activation is blocked. Reports
+still show `100.00` and `9.00`. Close the delivery with the producer's
+expected totals and check eligibility before activation.
 
 ```sh
-dbt run-operation mpzf_finish_load --profiles-dir . \
-  --args '{name: order_lines, request_id: delivery_42, expected_parts: 1, expected_rows: 2}'
-dbt run-operation mpzf_request_status --profiles-dir . \
+dbt run-operation mpzf.mpzf_finish_load --profiles-dir . \
+  --args '{name: order_lines, request_id: delivery_42, expected_parts: 2, expected_rows: 5}'
+dbt run-operation mpzf.mpzf_request_status --profiles-dir . \
   --args '{name: order_lines, request_id: delivery_42}'
-dbt run-operation mpzf_activate --profiles-dir . \
+dbt run-operation mpzf.mpzf_activate --profiles-dir . \
   --args '{name: order_lines, request_id: delivery_42}'
+dbt show --profiles-dir . --limit 5 --inline "select * from {{ ref('order_lines__active_view') }}"
 ```
 
 Finish records `loaded_at` and changes the state to `Loaded`. The
 `ready_to_activate` field becomes true when the request is first in the
-ADSO's pending queue. After activation its state is `Activated`. An
-empty delivery can be finished with zero packages and zero rows.
+ADSO's pending queue. Activation reports one update, one delete and three
+images at `order_lines@2`. Only `(A, 1)` at `125.00` is active. The request
+is `Activated` and its inbound rows are gone. [Recover a blocked delivery](../../docs/adso-dbt-design.md#recover-an-interrupted-load)
+
+## Read the change log
+
+Run the ordered query from the same directory.
+
+```sh
+dbt show --profiles-dir . --limit 5 --inline \
+  "select * from {{ ref('order_lines__change_log_view') }} order by _mpzf_seq, _mpzf_row, _mpzf_part"
+```
+
+The following columns identify each image. All three images for sequence 2
+also share one `_mpzf_activated_at` timestamp. `_mpzf_part` orders images
+within a winning row. Package 2 produced both image positions `0` and `1`.
+
+| `_mpzf_seq` | `_mpzf_row` | `_mpzf_part` | `_mpzf_image` | `order_id` | `line_no` | `amount` |
+| ---: | ---: | ---: | --- | --- | ---: | ---: |
+| 1 | 1 | 0 | new | A | 1 | 100.00 |
+| 1 | 2 | 0 | new | A | 2 | 9.00 |
+| 2 | 4 | 0 | before | A | 1 | 100.00 |
+| 2 | 4 | 1 | after | A | 1 | 125.00 |
+| 2 | 5 | 0 | delete | A | 2 | 9.00 |
+
+The intermediate `115.00` never became active. The `delete` image contains
+the previous `9.00`. To read just the second delivery, start after the first
+checkpoint and finish at the checkpoint returned by the second activation.
+
+```sh
+dbt run-operation mpzf.mpzf_delta --profiles-dir . --log-format text --log-level info \
+  --args '{name: order_lines, after: "order_lines@1", through: "order_lines@2"}'
+```
+
+Expect three `change` records and a final `checkpoint` record with cursor
+`order_lines@2`. Once the destination has committed those changes, resume
+after `order_lines@2`. With no further activations, the same database returns
+just the checkpoint. The CLI logs every exported value. [SQL extraction and checkpoint rules](../../docs/adso-dbt-design.md#consume-a-delta-safely)
+
+## Find the next request to activate
 
 An activation job can discover the eligible request directly in the ADSO's
 database and schema. This query returns one request or zero rows. It first
@@ -122,17 +182,4 @@ from (
     where object_name = 'order_lines' and state in ('Writing', 'Loaded')
 ) pending
 where position_in_queue = 1 and state = 'Loaded'
-```
-
-## Read the change log
-
-Use the generated model in a downstream dbt query. The activation time is
-shared by all images for one request. The input ordinal and image position
-put an update's `before` and `after` in order.
-
-```sql
-select "_mpzf_seq", "_mpzf_row", "_mpzf_part", "_mpzf_image",
-       "order_id", "line_no", "amount", "_mpzf_activated_at"
-from {{ ref('order_lines__change_log_view') }}
-order by "_mpzf_seq", "_mpzf_row", "_mpzf_part"
 ```

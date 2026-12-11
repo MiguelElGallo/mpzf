@@ -366,10 +366,14 @@ def load_multipart_first(dbt, definition, schema, load_later):
     records = records_for(fixture)
     raw_lines = fixture.read_bytes().splitlines(keepends=True)
     first = records[:3]
-    second = records[3:]
+    first_count = len(first)
+    second = records[first_count:]
     first_args = {
         **load_args(
-            name, "r1", hashlib.sha256(b"".join(raw_lines[:3])).hexdigest(), schema
+            name,
+            "r1",
+            hashlib.sha256(b"".join(raw_lines[:first_count])).hexdigest(),
+            schema,
         ),
         "part": 1,
     }
@@ -379,7 +383,10 @@ def load_multipart_first(dbt, definition, schema, load_later):
     }
     second_args = {
         **load_args(
-            name, "r1", hashlib.sha256(b"".join(raw_lines[3:])).hexdigest(), schema
+            name,
+            "r1",
+            hashlib.sha256(b"".join(raw_lines[first_count:])).hexdigest(),
+            schema,
         ),
         "part": 3,
     }
@@ -396,7 +403,7 @@ def load_multipart_first(dbt, definition, schema, load_later):
         "request_id": "r1",
         "seq": 1,
         "part": 1,
-        "input_rows": 3,
+        "input_rows": first_count,
         "first_row": 1,
     }
     equal_json(
@@ -404,10 +411,10 @@ def load_multipart_first(dbt, definition, schema, load_later):
         [first_receipt],
         "first part receipt",
     )
-    first_stamp = inbound_package(dbt, name, 1, [], len(first), before_first["now"])
+    first_stamp = inbound_package(dbt, name, 1, [], first_count, before_first["now"])
     partial = inbound_rows(definition, 1, "r1", first, first_stamp)
     verify_state(dbt, definition, [], partial)
-    writing = status(dbt, args, "Writing", 1, 3, 1)
+    writing = status(dbt, args, "Writing", 1, first_count, 1)
     equal_json(writing["started_at"], begin["started_at"], "begin time after append")
     dbt.operation(
         "mpzf_finish_load", finish, expected_error="request parts or rows differ"
@@ -457,24 +464,33 @@ def load_multipart_first(dbt, definition, schema, load_later):
         [{**first_receipt, "part": 2, "first_row": None, "input_rows": 0}],
         "empty part receipt",
     )
-    after_empty = status(dbt, args, "Writing", 1, 3, 2)
+    after_empty = status(dbt, args, "Writing", 1, first_count, 2)
     local_second = [{**row, "row": index} for index, row in enumerate(second, 1)]
     dbt.stage(definition, [*local_second, local_second[-1]])
     dbt.operation("mpzf_append_load", second_args, expected_error="ordinals")
     equal_json(
-        status(dbt, args, "Writing", 1, 3, 2), after_empty, "rejected part is atomic"
+        status(dbt, args, "Writing", 1, first_count, 2),
+        after_empty,
+        "rejected part is atomic",
     )
     dbt.stage(definition, local_second)
     equal_json(
         dbt.operation("mpzf_append_load", second_args),
-        [{**first_receipt, "part": 3, "first_row": 4}],
+        [
+            {
+                **first_receipt,
+                "part": 3,
+                "first_row": first_count + 1,
+                "input_rows": len(second),
+            }
+        ],
         "global row offset after an empty part",
     )
     second_stamp = inbound_package(
         dbt,
         name,
         1,
-        [first_stamp] * len(first),
+        [first_stamp] * first_count,
         len(second),
         later_receipt["loaded_at"],
     )
@@ -483,9 +499,11 @@ def load_multipart_first(dbt, definition, schema, load_later):
         {**finish, "expected_rows": len(records) + 1},
         expected_error="request parts or rows differ",
     )
-    status(dbt, args, "Writing", 1, 6, 3)
+    status(dbt, args, "Writing", 1, len(records), 3)
     (loaded,) = dbt.operation("mpzf_finish_load", finish)
-    equal_json(loaded, status(dbt, args, "Loaded", 1, 6, 3), "finished status")
+    equal_json(
+        loaded, status(dbt, args, "Loaded", 1, len(records), 3), "finished status"
+    )
     equal_json(loaded["started_at"], writing["started_at"], "begin time after finish")
     if second_stamp > loaded["loaded_at"]:
         raise AssertionError("Package receive time is after multipart finish")
@@ -658,7 +676,12 @@ def run_object(dbt, warehouse, name):
 
     if multipart:
         activated = status(
-            dbt, {"name": name, "request_id": "r1"}, "Activated", 1, 6, 3
+            dbt,
+            {"name": name, "request_id": "r1"},
+            "Activated",
+            1,
+            finish["expected_rows"],
+            finish["expected_parts"],
         )
         for key in ("started_at", "loaded_at"):
             equal_json(activated[key], loaded[key], f"{key} after activation")
@@ -1116,10 +1139,22 @@ def resume_legacy_multipart(dbt, definition, path, old_inbound, activated_at):
 
 
 def verify_generated_upgrade(dbt, name):
+    (dbt.project / "macros" / "generate_adso.sql").write_text(
+        "{% macro generate_adso(name) %}\n"
+        "{{ exceptions.raise_compiler_error('The consumer generator was selected') }}\n"
+        "{% endmacro %}\n",
+        encoding="utf-8",
+    )
     current = dbt.generate(name)
     dbt.add_consumers(name)
     model = f"{name}__change_log_view"
     change_log = dbt.project / "models" / "adsos" / name / f"{model}.sql"
+    consumer = f"{name}__change_log_consumer"
+    (dbt.project / "models" / f"{consumer}.sql").write_text(
+        f"{{{{ config(materialized='view', tags=['mpzf_adso_{name}']) }}}}\n"
+        f"select * from {{{{ ref('{model}') }}}}\n",
+        encoding="utf-8",
+    )
     legacy = (
         f"{{{{ config(materialized='view', alias='{model}', tags=['mpzf_adso_{name}']) }}}}\n"
         "{% do mpzf.mpzf_guard_generated_view(this) %}\n\n"
@@ -1128,19 +1163,22 @@ def verify_generated_upgrade(dbt, name):
     )
     edited = legacy + "-- consumer edit\n"
     change_log.write_text(edited, encoding="utf-8")
-    dbt.generate(name, expected_error=("already contains different files",))
+    dbt.generate(
+        name,
+        expected_error=(
+            "already contains different files",
+            "Keep the existing files in the model paths so downstream refs resolve",
+            "dbt run-operation mpzf.generate_adso",
+            "--log-format text",
+        ),
+    )
     equal_json(
         change_log.read_text(encoding="utf-8"), edited, "consumer edit preserved"
     )
+    dbt.build(name)
     change_log.write_text(legacy, encoding="utf-8")
     equal_json(dbt.generate(name), current, "unchanged legacy bundle upgraded")
 
-    consumer = f"{name}__change_log_consumer"
-    (dbt.project / "models" / f"{consumer}.sql").write_text(
-        f"{{{{ config(materialized='view', tags=['mpzf_adso_{name}']) }}}}\n"
-        f"select * from {{{{ ref('{model}') }}}}\n",
-        encoding="utf-8",
-    )
     change_log.write_text(legacy, encoding="utf-8")
     # Model the interrupted upgrade's on-disk state before the next dbt parse.
     change_log.rename(change_log.with_name(".mpzf-original-change-log"))

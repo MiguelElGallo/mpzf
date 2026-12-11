@@ -6,3 +6,11 @@ target/
 logs/
 .user.yml
 dbt_internal_packages/
+.dbt/
+.env
+.env.*
+!.env.example
+profiles.yml
+!examples/consumer/profiles.yml
+*.duckdb
+*.duckdb.wal

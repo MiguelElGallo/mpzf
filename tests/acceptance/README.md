@@ -8,7 +8,7 @@ python3 -B tests/acceptance/run.py
 
 Use `--dbt /path/to/dbt` to select the executable. Use `--check-fixtures` to replay the hand-authored input and expected images without dbt.
 
-For Snowflake, point a configured dbt profile target at an empty, disposable schema. Repeat `--connection PROFILE[:TARGET]` to test multiple targets.
+For Snowflake, create a fresh, empty, disposable schema first. Set the profile target's database and schema names exactly as stored in the catalog. Before writing, the runner checks that the schema exists and contains zero tables or views visible to the selected role. Repeat `--connection PROFILE[:TARGET]` to test multiple targets. [Snowflake setup](../../docs/snowflake.md)
 
 ```sh
 python3 -B tests/acceptance/run.py \
@@ -24,8 +24,12 @@ The warehouse run uses typed staged relations with explicit input ordinals. It c
 
 The multipart tests use separate dbt invocations to observe committed inbound rows before request completion. They check shared request IDs, global row ordinals, exact change images, finish totals, retry receipts, and status timestamps. Inbound timestamps match the one-step receipt or the observed window for the individual package. A package retains its original timestamp through append and finish retries. An unfinished request blocks later activation in its own ADSO. The other ADSO has an independent request with the same ID and sequence number. The suite also activates an empty multipart request and checks that its checkpoint advances.
 
+In `line_notes` request `r1`, package 1 has a provisional value for `("A ", 1)` at row 3. Package 2 is empty. The same full key appears at local row 1 in package 3 and receives request-wide ordinal 4. The tests expect a single `new` image for that key at ordinal 4 with the final value.
+
 DuckDB also tests physical key order, rejection of a generated view alias that would collide with a managed table, and atomic activation failure. An enforced index makes a correction fail during the active table write, after the activation transaction has written change images. The test verifies the old active rows, history, checkpoint, and inbound queue before removing the index and retrying.
 
 The local run seeds separate DuckDB databases with the 0.1 and 0.2 table definitions. It checks request status and JSON history before provisioning, then compares the schema before and after those reads. On the original 0.1 tables, SQL delta returns a nullable timezone-aware activation column with null values and leaves the writer guard unchanged.
 
-After upgrading from 0.1, unknown historical timestamps stay null and the queued request activates with the expected images. After upgrading from 0.2, a queued one-step load recovers its recorded load timestamp and an older multipart load keeps null receive times. The runner resumes an open legacy multipart load, verifies that the new package carries its own receive time through replay and finish, and activates the combined rows into the expected change images. An active row whose latest effective change has an unknown activation time stays null even if the preceding change has a known time. The tests also verify that regeneration preserves an edited bundle and recovers an interrupted upgrade with a downstream changelog dependency.
+After upgrading from 0.1, unknown historical timestamps stay null and the queued request activates with the expected images. After upgrading from 0.2, a queued one-step load recovers its recorded load timestamp and an older multipart load keeps null receive times. The runner resumes an open legacy multipart load, verifies that the new package carries its own receive time through replay and finish, and activates the combined rows into the expected change images. An active row whose latest effective change has an unknown activation time stays null even if the preceding change has a known time.
+
+The generator checks install a consumer macro also named `generate_adso` and verify that the writer calls the MPZF macro. They also check that regeneration preserves an edited bundle and recovers an interrupted upgrade while a downstream model references the change-log view.

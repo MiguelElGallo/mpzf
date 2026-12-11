@@ -1,8 +1,20 @@
 # ADSO verification
 
-On December 9, 2026, the dbt 2.0.17 CLI generated the model files, built the models and ran the package operations on a local DuckDB file and a live Snowflake account. The same hand-authored input files and expected results drove both warehouse runs. The Snowflake tests ran in a disposable schema. After verification, a catalog lookup confirmed that the schema had been dropped.
+## Version 1.0.1
+
+On December 11, 2026, a DuckDB project upgraded from the published `v1.0.0` package to the 1.0.1 candidate on dbt 2.0.17. The installed writer succeeded even with a consumer macro named `generate_adso`. Existing generated files, receipts, timestamps, pending rows and reports survived the upgrade. A partially written delivery resumed at row 4. A later sealed delivery waited its turn and advanced the checkpoint to `inventory@3` with zero new images. [Upgrade instructions](../README.md#upgrade-to-101)
+
+In the DuckDB walkthrough, a five-row delivery in two packages stayed in `Writing` until the producer confirmed both counts. Activation selected inbound row 4 for `(A, 1)` and row 5 for `(A, 2)`. The delta from `order_lines@1` through `order_lines@2` contained `before 100.00`, `after 125.00` and `delete 9.00`. Resuming at `order_lines@2` returned only the checkpoint. [Reproduce the walkthrough](../examples/consumer/README.md)
+
+The expanded DuckDB suite passed on dbt 2.0.17 and 2.0.19. In `line_notes` the first and third packages supplied values for the same key, with an empty package between them. The third package's first row became inbound row 4 and produced the only `new` image for that key. The suite also exercised generation with a downstream reference to an edited view. [Acceptance cases](../tests/acceptance/README.md)
+
+## Version 1.0.0 installation and DuckDB checks
+
+On December 11, 2026, a fresh consumer installed the published `v1.0.0` Git dependency with `dbt deps`, generated four files, provisioned storage and built the three views. A repeated key produced a single active row. A second delivery deleted it and advanced the checkpoint to `inventory@2`. The release's DuckDB acceptance suite passed on dbt 2.0.17 and 2.0.19. [Release](https://github.com/MiguelElGallo/mpzf/releases/tag/v1.0.0) · [Installation](../README.md#use-it-in-an-existing-dbt-project)
 
 ## Version 0.3 row timestamps
+
+On December 9, 2026, the dbt 2.0.17 CLI generated the model files, built the models and ran the package operations on a local DuckDB file and a live Snowflake account. The same hand-authored input files and expected results drove both warehouse runs. The Snowflake tests ran in a disposable schema. After verification, a catalog lookup confirmed that the schema had been dropped.
 
 Version 1.0.0 releases the row-timestamp implementation verified as version 0.3.
 

@@ -21,20 +21,33 @@
   {% do log('MPZF_RESULT ' ~ tojson(value), info=true) %}
 {%- endmacro %}
 
+{% macro native_catalog_match(column, name) -%}
+  {% if target.type == 'duckdb' -%}
+    encode({{ column }}) = encode({{ native_literal(name) }})
+  {%- else -%}
+    {{ column }} = {{ native_literal(name) }}
+  {%- endif %}
+{%- endmacro %}
+
 {% macro native_preflight() %}
-  {% set query %}
-    select count(*) from
-    {% if target.type == 'duckdb' %}
-      information_schema.tables
-      where table_catalog = {{ native_literal(target.database) }} and
-    {% else %}
-      {{ native_quote(target.database) }}.information_schema.tables
-      where
-    {% endif %}
-      table_schema = {{ native_literal(target.schema) }}
+  {% set catalog = 'information_schema' if target.type == 'duckdb'
+    else native_quote(target.database) ~ '.information_schema' %}
+  {% set diagnostic = 'The native acceptance target must be an empty test schema' %}
+  {% set schema_query %}
+    select count(*) from {{ catalog }}.schemata
+    where {{ native_catalog_match('catalog_name', target.database) }}
+      and {{ native_catalog_match('schema_name', target.schema) }}
   {% endset %}
-  {% if run_query(query).rows[0][0] != 0 %}
-    {{ exceptions.raise_compiler_error('The native acceptance target must be an empty test schema') }}
+  {% if run_query(schema_query).rows[0][0] != 1 %}
+    {{ exceptions.raise_compiler_error(diagnostic ~ ' with exact database and schema names') }}
+  {% endif %}
+  {% set tables_query %}
+    select count(*) from {{ catalog }}.tables
+    where {{ native_catalog_match('table_catalog', target.database) }}
+      and {{ native_catalog_match('table_schema', target.schema) }}
+  {% endset %}
+  {% if run_query(tables_query).rows[0][0] != 0 %}
+    {{ exceptions.raise_compiler_error(diagnostic) }}
   {% endif %}
   {% do native_emit({'adapter': target.type, 'schema': target.schema}) %}
 {% endmacro %}

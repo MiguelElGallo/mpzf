@@ -231,7 +231,10 @@ def install(project: Path, name: str, files: dict[str, str]) -> bool:
             if upgraded or unchanged(existing, files):
                 return upgraded
         raise ValueError(
-            f"{destination} already contains different files; move it before regenerating"
+            f"{destination} already contains different files. Keep the existing files "
+            "in the model paths so downstream refs resolve. Run "
+            f"dbt run-operation mpzf.generate_adso --args '{json.dumps({'name': name})}' --log-format text "
+            "with the same project, profile, and target, then merge the printed bundle in place."
         )
 
 
@@ -257,7 +260,7 @@ def main() -> int:
     command = [
         args.dbt,
         "run-operation",
-        "generate_adso",
+        "mpzf.generate_adso",
         "--project-dir",
         str(project),
         "--no-use-colors",

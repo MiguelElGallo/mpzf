@@ -1,5 +1,6 @@
 {"op":"upsert","data":{"order_id":"A","line_no":1,"note":null,"enabled":true,"ratio":"9.9999999999999999999999999999999999999"}}
 {"op":"upsert","data":{"order_id":"a","line_no":1,"note":"lower","enabled":false,"ratio":"0"}}
+{"op":"upsert","data":{"order_id":"A ","line_no":1,"note":"awaiting confirmation","enabled":false,"ratio":"0.1"}}
 {"op":"upsert","data":{"order_id":"A ","line_no":1,"note":"space","enabled":true,"ratio":"0.0000000000000000000000000000000000000"}}
 {"op":"upsert","data":{"order_id":"é","line_no":-9223372036854775808,"note":null,"enabled":true,"ratio":"-0.0000000000000000000000000000000000001"}}
 {"op":"upsert","data":{"order_id":"é","line_no":-9223372036854775808,"note":"decomposed","enabled":true,"ratio":"0.0000000000000000000000000000000000000"}}
