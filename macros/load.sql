@@ -97,7 +97,9 @@
   {% do mpzf.mpzf_prepare_request_storage(name, definition, object_row[1]) %}
   {% set saved = mpzf.mpzf_saved_request(name, request_id) %}
   {% if saved is not none %}
-    {% if saved[0] is none %}
+    {% if saved[3] == 'Cancelled' %}
+      {{ mpzf.mpzf_error(mpzf.mpzf_cancelled_request_error(name, request_id)) }}
+    {% elif saved[0] is none %}
       {{ mpzf.mpzf_error('request was created by mpzf_begin_load: ' ~ name ~ ' ' ~ request_id) }}
     {% elif saved[0] != sha256 %}
       {{ mpzf.mpzf_error('request content differs for ' ~ name ~ ' ' ~ request_id) }}
@@ -145,6 +147,7 @@
   {% endset %}
   {% do mpzf.mpzf_transaction([
     mpzf.mpzf_guard(), mpzf.mpzf_guard_check(),
+    mpzf.mpzf_assert_not_cancelled(name, request_id, request),
     mpzf.mpzf_assert('not (' ~ absent ~ ') or ' ~ allocating,
       'object is not ready or request sequence exhausted: ' ~ name),
     mpzf.mpzf_assert('not exists (select 1 from ' ~ request ~ ' r where sha256 is null)',

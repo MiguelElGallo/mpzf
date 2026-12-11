@@ -30,6 +30,8 @@ After provisioning or upgrading storage, the writer needs these privileges in ad
 - `INSERT` on `"_mpzf_request_parts"` and `"inventory__change_log"`.
 - `INSERT` and `DELETE` on `"inventory__inbound"` and `"inventory__active"`.
 
+In the 1.1 checkout, the provisioning role adds the cancellation audit columns to `"_mpzf_requests"`. The writer grants above also cover cancellation. A model using `mpzf_export_delta_sql` needs the timestamped delta grants, including `SELECT` on `"_mpzf_objects"` for checkpoint validation. [1.1 upgrade and destination check](../README.md#use-the-11-development-checkout)
+
 Reserve the physical table names for MPZF. Keep ownership separate from unrelated dbt builds. Send writes through the operation macros so the request, rows and checkpoint stay consistent. Provisioning can issue DDL that commits separately from load and activation. [Reserved names](../README.md#use-it-in-an-existing-dbt-project) · [Snowflake views](https://docs.snowflake.com/en/sql-reference/sql/create-view) · [Transactions](https://docs.snowflake.com/en/sql-reference/transactions)
 
 ## Install and provision

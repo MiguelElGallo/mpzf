@@ -35,6 +35,8 @@ dbt run-operation mpzf.mpzf_create_registered --profiles-dir . --args '{name: or
 dbt build --profiles-dir . --select tag:mpzf_adso_order_lines
 ```
 
+The 1.1 example runs `mpzf_check_destinations` at the start of each build. It checks all enabled models, seeds and snapshots for aliases that could replace ADSO storage. To inspect the project separately, run `dbt run-operation mpzf.mpzf_check_destinations --profiles-dir .`. [Configure the hook in another project](../../README.md#use-the-11-development-checkout)
+
 The build exposes the three durable tables through views. The example also
 registers `inventory` with the single key `sku`. To create it, replace
 `order_lines` with `inventory` in the last three commands. [Registry](dbt_project.yml) · [Reserved storage names](../../README.md#use-it-in-an-existing-dbt-project)
@@ -165,6 +167,8 @@ Expect three `change` records and a final `checkpoint` record with cursor
 `order_lines@2`. Once the destination has committed those changes, resume
 after `order_lines@2`. With no further activations, the same database returns
 just the checkpoint. The CLI logs every exported value. [SQL extraction and checkpoint rules](../../docs/adso-dbt-design.md#consume-a-delta-safely)
+
+For the same three changes and a typed checkpoint row in a dbt model, follow the [1.1 SQL export example](../../docs/adso-dbt-design.md#export-a-fixed-interval-with-a-checkpoint). If a future delivery stalls in `Writing`, [resume it](../../docs/adso-dbt-design.md#recover-an-interrupted-load) or [cancel it](../../docs/adso-dbt-design.md#cancel-an-unfinished-delivery).
 
 ## Find the next request to activate
 

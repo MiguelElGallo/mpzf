@@ -118,6 +118,7 @@
   {% do mpzf.mpzf_transaction([
     mpzf.mpzf_guard(), mpzf.mpzf_guard_check(),
     mpzf.mpzf_assert('exists (select 1 from ' ~ request ~ ' r)', 'unknown request ' ~ name ~ ' ' ~ request_id),
+    mpzf.mpzf_assert_not_cancelled(name, request_id, request),
     mpzf.mpzf_assert("exists (select 1 from " ~ request ~ " r where state in ('Loaded', 'Activated'))",
       'request input is still being written: ' ~ name ~ ' ' ~ request_id),
     mpzf.mpzf_assert(seq ~ ' is null or ' ~ seq ~ ' = (' ~ fifo ~ ')', fifo_message, expression=true),

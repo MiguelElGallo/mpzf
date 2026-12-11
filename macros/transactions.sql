@@ -116,6 +116,8 @@
      started_at {{ mpzf.mpzf_request_time_type() }},
      loaded_at {{ mpzf.mpzf_request_time_type() }},
      activated_at {{ mpzf.mpzf_request_time_type() }},
+     cancelled_at {{ mpzf.mpzf_request_time_type() }},
+     cancel_reason {{ string }},
      primary key (object_name, request_id),
      unique (object_name, seq))
   {% endset %}
@@ -181,10 +183,7 @@
 {% macro mpzf_upgrade_requests(comments) -%}
   {% set requests = mpzf.mpzf_relation('_mpzf_requests') %}
   {% set parts = mpzf.mpzf_relation('_mpzf_request_parts') %}
-  {% set cols = {} %}
-  {% for col in mpzf.mpzf_column_info(target.database, target.schema, '_mpzf_requests') %}
-    {% do cols.update({col[0] | lower: col}) %}
-  {% endfor %}
+  {% set cols = mpzf.mpzf_request_columns() %}
   {% set ddl = [] %}
   {% set marker = mpzf.mpzf_row_timestamp_marker() %}
   {% if marker is none %}
@@ -192,13 +191,18 @@
       ~ ' add column if not exists row_timestamps_ready boolean') %}
   {% endif %}
   {% set time_type = mpzf.mpzf_request_time_type() %}
-  {% for name in ['started_at', 'loaded_at', 'activated_at'] %}
+  {% for name in ['started_at', 'loaded_at', 'activated_at', 'cancelled_at'] %}
     {% if name not in cols %}
       {% do ddl.append('alter table ' ~ requests ~ ' add column if not exists ' ~ name ~ ' ' ~ time_type) %}
     {% elif not mpzf.mpzf_matches_type(cols[name], 'timestamp_tz') or cols[name][4] != 'YES' %}
       {{ exceptions.raise_compiler_error('MPZF_BACKEND incompatible request timestamp column: ' ~ name) }}
     {% endif %}
   {% endfor %}
+  {% if 'cancel_reason' not in cols %}
+    {% do ddl.append('alter table ' ~ requests ~ ' add column if not exists cancel_reason ' ~ mpzf.mpzf_type('text')) %}
+  {% elif not mpzf.mpzf_matches_type(cols['cancel_reason'], 'text') or cols['cancel_reason'][4] != 'YES' %}
+    {{ exceptions.raise_compiler_error('MPZF_BACKEND incompatible request cancellation reason column') }}
+  {% endif %}
   {% if 'sha256' not in cols or not mpzf.mpzf_matches_type(cols['sha256'], 'text') %}
     {{ exceptions.raise_compiler_error('MPZF_BACKEND incompatible request checksum column') }}
   {% elif cols['sha256'][4] == 'NO' %}

@@ -9,6 +9,23 @@
   where {{ mpzf.mpzf_equal('object_name', mpzf.mpzf_literal(name)) }} and state in ('Writing', 'Loaded')
 {%- endmacro %}
 
+{% macro mpzf_cancelled_request_error(name, request_id) -%}
+  {{ return('request is cancelled: ' ~ name ~ ' ' ~ request_id) }}
+{%- endmacro %}
+
+{% macro mpzf_assert_not_cancelled(name, request_id, request) -%}
+  {{ mpzf.mpzf_assert("not exists (select 1 from " ~ request ~ " r where state = 'Cancelled')",
+      mpzf.mpzf_cancelled_request_error(name, request_id)) }}
+{%- endmacro %}
+
+{% macro mpzf_request_columns() -%}
+  {% set columns = {} %}
+  {% for column in mpzf.mpzf_column_info(target.database, target.schema, '_mpzf_requests') %}
+    {% do columns.update({column[0] | lower: column}) %}
+  {% endfor %}
+  {{ return(columns) }}
+{%- endmacro %}
+
 {% macro mpzf_utc_timestamp(field) -%}
   {% if target.type == 'snowflake' %}
     to_varchar(convert_timezone('UTC', {{ field }}), 'YYYY-MM-DD"T"HH24:MI:SS.FF6"Z"')
@@ -17,10 +34,13 @@
   {% endif %}
 {%- endmacro %}
 
-{% macro mpzf_request_status_result(name, request_id, time_columns=none, multipart=true) -%}
+{% macro mpzf_request_status_result(name, request_id, columns=none) -%}
+  {% set columns = mpzf.mpzf_request_columns() if columns is none else columns %}
+  {% set has_cancellation = 'cancelled_at' in columns and 'cancel_reason' in columns %}
   {% set sql %}
     select r.seq, r.state, r.input_rows,
-      {% if multipart %}
+      {# Migrations install the parts table before a nullable checksum is visible. #}
+      {% if columns['sha256'][4] == 'YES' %}
         case when r.sha256 is null then (
           select count(*) from {{ mpzf.mpzf_relation('_mpzf_request_parts') }} p
           where {{ mpzf.mpzf_request_filter(name, request_id, 'p') }}
@@ -29,13 +49,16 @@
         1 as parts,
       {% endif %}
       {% for column in ['started_at', 'loaded_at', 'activated_at'] %}
-        {% if time_columns is none or column in time_columns %}
+        {% if column in columns %}
           {{ mpzf.mpzf_utc_timestamp('r.' ~ column) }},
         {% else %}
           cast(null as varchar),
         {% endif %}
       {% endfor %}
       r.state = 'Loaded' and r.seq = ({{ mpzf.mpzf_pending_seq_sql(name) }}) as ready_to_activate
+      {% if has_cancellation %}
+        , {{ mpzf.mpzf_utc_timestamp('r.cancelled_at') }}, r.cancel_reason
+      {% endif %}
     from {{ mpzf.mpzf_relation('_mpzf_requests') }} r
     where {{ mpzf.mpzf_request_filter(name, request_id, 'r') }}
   {% endset %}
@@ -46,21 +69,23 @@
     {{ mpzf.mpzf_error('unknown request ' ~ name ~ ' ' ~ request_id) }}
   {% endif %}
   {% set row = rows[0] %}
-  {% do mpzf.mpzf_emit({'object': name, 'request_id': request_id, 'seq': row[0] | int,
+  {% set receipt = {'object': name, 'request_id': request_id, 'seq': row[0] | int,
     'state': row[1], 'input_rows': row[2] | int, 'parts': row[3] | int,
     'started_at': row[4], 'loaded_at': row[5], 'activated_at': row[6],
-    'ready_to_activate': row[7]}) %}
+    'ready_to_activate': row[7]} %}
+  {% if row[1] == 'Cancelled' %}
+    {% if not has_cancellation %}
+      {{ exceptions.raise_compiler_error('MPZF_BACKEND incomplete cancellation audit columns for ' ~ name) }}
+    {% endif %}
+    {% do receipt.update({'cancelled_at': row[8], 'cancel_reason': row[9]}) %}
+  {% endif %}
+  {% do mpzf.mpzf_emit(receipt) %}
 {%- endmacro %}
 
 {% macro mpzf_request_status(name, request_id) -%}
   {% do mpzf.mpzf_request_id(request_id) %}
   {% do mpzf.mpzf_require_ready(name) %}
-  {% set columns = {} %}
-  {% for column in mpzf.mpzf_column_info(target.database, target.schema, '_mpzf_requests') %}
-    {% do columns.update({column[0] | lower: column}) %}
-  {% endfor %}
-  {# Both migrations install the parts table before a nullable checksum is visible. #}
-  {% do mpzf.mpzf_request_status_result(name, request_id, columns, columns['sha256'][4] == 'YES') %}
+  {% do mpzf.mpzf_request_status_result(name, request_id) %}
 {%- endmacro %}
 
 {% macro mpzf_begin_load(name, request_id) -%}
@@ -86,6 +111,7 @@
   {% endset %}
   {% do mpzf.mpzf_transaction([
     mpzf.mpzf_guard(), mpzf.mpzf_guard_check(),
+    mpzf.mpzf_assert_not_cancelled(name, request_id, request),
     mpzf.mpzf_assert('not ' ~ one_shot, 'request was created by mpzf_load: ' ~ name ~ ' ' ~ request_id),
     mpzf.mpzf_assert(exists ~ ' or exists (select 1 from ' ~ objects ~ ' where ' ~ object_filter
       ~ " and state = 'Ready' and last_load_seq < 9223372036854775807)",
@@ -122,23 +148,34 @@
   {% set object_row = mpzf.mpzf_require_ready(name) %}
   {% set definition = fromjson(object_row[0]) %}
   {% do mpzf.mpzf_prepare_request_storage(name, definition, object_row[1]) %}
-  {% set saved = mpzf.mpzf_saved_request(name, request_id) %}
-  {% if saved is none %}
+  {% set part_sql = mpzf.mpzf_part_sql(name, request_id, part) %}
+  {% set request = '(' ~ mpzf.mpzf_receipt_sql(name, request_id) ~ ')' %}
+  {# Read the request state and any accepted part in the same statement. #}
+  {% set saved_sql %}
+    select r.sha256 as request_sha256, r.seq, r.state, p.sha256 as part_sha256, p.input_rows, p.first_row
+    from {{ request }} r left join ({{ part_sql }}) p on true
+  {% endset %}
+  {% set saved_rows = run_query(saved_sql).rows %}
+  {% if saved_rows | length > 1 %}
+    {{ exceptions.raise_compiler_error('MPZF_BACKEND duplicate request or part receipt for ' ~ name ~ ' ' ~ request_id) }}
+  {% elif not saved_rows %}
     {{ mpzf.mpzf_error('unknown request ' ~ name ~ ' ' ~ request_id) }}
+  {% endif %}
+  {% set saved = saved_rows[0] %}
+  {% if saved[2] == 'Cancelled' %}
+    {{ mpzf.mpzf_error(mpzf.mpzf_cancelled_request_error(name, request_id)) }}
   {% elif saved[0] is not none %}
     {{ mpzf.mpzf_error('request was created by mpzf_load: ' ~ name ~ ' ' ~ request_id) }}
   {% endif %}
-  {% set part_sql = mpzf.mpzf_part_sql(name, request_id, part) %}
-  {% set receipt = mpzf.mpzf_saved_part(part_sql, name, request_id) %}
   {% set digest_error = 'part content differs for ' ~ name ~ ' ' ~ request_id ~ ' part ' ~ part %}
   {% set closed_error = 'request input is already complete: ' ~ name ~ ' ' ~ request_id %}
-  {% if receipt is not none %}
-    {% if receipt[0] != sha256 %}
+  {% if saved[3] is not none %}
+    {% if saved[3] != sha256 %}
       {{ mpzf.mpzf_error(digest_error) }}
     {% endif %}
-    {% do mpzf.mpzf_part_result(name, request_id, saved[1], part, receipt) %}
+    {% do mpzf.mpzf_part_result(name, request_id, saved[1], part, [saved[3], saved[4], saved[5]]) %}
     {{ return(none) }}
-  {% elif saved[3] != 'Writing' %}
+  {% elif saved[2] != 'Writing' %}
     {{ mpzf.mpzf_error(closed_error) }}
   {% endif %}
 
@@ -148,7 +185,6 @@
   {% set parts = mpzf.mpzf_relation('_mpzf_request_parts') %}
   {% set inbound = mpzf.mpzf_relation(name ~ '__inbound') %}
   {% set request_filter = mpzf.mpzf_request_filter(name, request_id) %}
-  {% set request = '(' ~ mpzf.mpzf_receipt_sql(name, request_id) ~ ')' %}
   {% set retry = 'exists (select 1 from (' ~ part_sql ~ ') p)' %}
   {% set previous = mpzf.mpzf_part_sql(name, request_id, part - 1) %}
   {% set conflicting = 'exists (select 1 from (' ~ part_sql ~ ') p where sha256 <> ' ~ mpzf.mpzf_literal(sha256) ~ ')' %}
@@ -177,6 +213,7 @@
   {% endset %}
   {% do mpzf.mpzf_transaction([
     mpzf.mpzf_guard(), mpzf.mpzf_guard_check(),
+    mpzf.mpzf_assert_not_cancelled(name, request_id, request),
     mpzf.mpzf_assert('not ' ~ conflicting, digest_error),
     mpzf.mpzf_assert(retry ~ ' or exists (select 1 from ' ~ request ~ " r where state = 'Writing' and sha256 is null)", closed_error),
     mpzf.mpzf_assert(retry ~ ' or ' ~ part ~ ' = 1 or exists (select 1 from (' ~ previous ~ ') p)',
@@ -224,6 +261,7 @@
   {% do mpzf.mpzf_transaction([
     mpzf.mpzf_guard(), mpzf.mpzf_guard_check(),
     mpzf.mpzf_assert('exists (select 1 from ' ~ request ~ ' r)', 'unknown request ' ~ name ~ ' ' ~ request_id),
+    mpzf.mpzf_assert_not_cancelled(name, request_id, request),
     mpzf.mpzf_assert('exists (select 1 from ' ~ request ~ ' r where sha256 is null)',
       'request was created by mpzf_load: ' ~ name ~ ' ' ~ request_id),
     mpzf.mpzf_assert('(select input_rows from ' ~ request ~ ' r) = ' ~ expected_rows ~ ' and (' ~ part_totals ~ ')',

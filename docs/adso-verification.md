@@ -1,6 +1,36 @@
 # ADSO verification
 
+## Version 1.1 development checks
+
+On December 11–12, 2026, the [acceptance suite](../tests/acceptance/README.md#11-lifecycle-cases) passed on DuckDB 2.0.1 with dbt 2.0.17 and 2.0.19 and on Snowflake with dbt 2.0.17. [Try the development checkout](../README.md#use-the-11-development-checkout)
+
+| Check | Observed result |
+| --- | --- |
+| Destination check | With the startup hook enabled, a full refresh stopped before a model could replace an active table. DuckDB also rejected collisions from unselected seeds and snapshots. A model in another schema built successfully. |
+| Fixed SQL export | The walkthrough returned `before 100.00`, `after 125.00`, `delete 9.00` and `order_lines@2`. A later activation left that view at 2. Rebuilding picked up the next interval. An empty interval returned just a typed checkpoint row. |
+| Atomic cancellation | A DuckDB constraint forced failure after the inbound delete. A new connection found the original rows, request and package receipts. Retry succeeded after the constraint was removed. |
+| Interrupted upgrade | A DuckDB consumer installed from the public 1.0.1 tag held an open delivery and a later sealed request. Provisioning resumed with one audit column present. Repeated provisioning and a full refresh preserved both requests. Cancelling sequence 3 allowed the queued load to activate at `inventory@4`. |
+
+After both objects passed the original fixture checks, the suite cancelled `line_notes` sequence 5, published an update and a deletion at 6, then activated an empty delivery at 7. A separate Snowflake client matched the physical tables and generated views to the expected business values and ordered images. All six active timestamps and all 24 change timestamps matched their activation receipts.
+
+| ADSO | Activated | Cancelled | Active keys | Change images | Queued rows | Checkpoint |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `order_lines` | 7 | 0 | 2 | 10 | 0 | `order_lines@7` |
+| `line_notes` | 6 | 1 | 4 | 14 | 0 | `line_notes@7` |
+
+The saved export still contained its original five images and one `line_notes@4` checkpoint. The cancelled request retained the reason, cancellation time and both package receipts. A catalog query confirmed removal of the disposable schema.
+
+Separate Snowflake tests on dbt 2.0.17 upgraded 1.0.1 storage with both open and sealed requests. The stored quantity stayed at 12 while the first request was cancelled. Activating the next request wrote `before 12` and `after 31` at `inventory@3`. The saved export stayed at `inventory@1` and the live view included the correction.
+
+Two Snowflake clients exercised both commit orders for cancellation against append and finish. When cancellation committed first, the other writer was refused. An earlier append left its accepted package receipt after cancellation. An earlier finish kept the request `Loaded` and blocked cancellation.
+
+Peer review found two boundary cases. Export now rejects a target spelled `MAIN` when the catalog contains `main`, preventing a missing timestamp lookup. The request ID and reason validators reject actual NUL characters and preserve the literal text `\x00`.
+
 ## Version 1.0.1
+
+The published [v1.0.1 package](https://github.com/MiguelElGallo/mpzf/releases/tag/v1.0.1) passed a fresh Git install on DuckDB. Its twelve runtime files matched the tested checkout. The consumer generated four files and exercised load, activation, deletion and timestamp reads. The [main branch workflow](https://github.com/MiguelElGallo/mpzf/actions/runs/48882488393) passed on the release commit.
+
+On Snowflake with dbt 2.0.17, the acceptance suite and a separate read of the physical tables and generated views agreed on seven active keys and 21 ordered images. All eleven requests were activated and both inbound queues were empty. The [Snowflake walkthrough](snowflake.md) produced quantity 12 for `SKU-1`.
 
 On December 11, 2026, a DuckDB project upgraded from the published `v1.0.0` package to the 1.0.1 candidate on dbt 2.0.17. The installed writer succeeded even with a consumer macro named `generate_adso`. Existing generated files, receipts, timestamps, pending rows and reports survived the upgrade. A partially written delivery resumed at row 4. A later sealed delivery waited its turn and advanced the checkpoint to `inventory@3` with zero new images. [Upgrade instructions](../README.md#upgrade-to-101)
 
