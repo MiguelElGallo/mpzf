@@ -57,7 +57,7 @@ The shared `_mpzf_requests` table holds one row per `(object_name, request_id)`.
 
 Package numbers start at one and must be consecutive. Package-local row numbers also start at one. `_mpzf_request_parts` records the request-wide offset, row count and supplied digest for each accepted package. Replaying a committed package with the same digest returns its receipt in `Writing`, `Loaded` and `Activated`. A different digest for the same package fails. A producer closes the load with its expected totals, including `0` packages and `0` rows for an empty delivery.
 
-When migrating from 0.1 or 0.2, pause old load and activation clients before upgrading them. Version 0.1 activators recognized only `Loaded` as pending and could otherwise skip a new `Writing` request. Provisioning fills in IDs on already queued rows from the existing receipt and sequence. A write to an older object can also trigger its upgrade. The read-only status and JSON delta operations can inspect older receipts and images before migration. [Upgrade from 0.1 or 0.2](../README.md#from-01-or-02)
+When migrating from 0.1 or 0.2, pause old load and activation clients before upgrading them. Version 0.1 activators recognized only `Loaded` as pending and could otherwise skip a new `Writing` request. Provisioning fills in IDs on already queued rows from the existing receipt and sequence. A write to an older object can also trigger its upgrade. The read-only status and JSON delta operations can inspect older receipts and images before migration. [Upgrade from 0.1 or 0.2](../README.md#upgrade-to-110)
 
 SAP's ADSO write interface documents both one-step writes and a caller-managed open, send-packages, close sequence. Its NDSO administration guide describes monitoring the load and selecting a completed load for activation. The state names, expected-count checks and per-object FIFO rule above are the package's implementation. [SAP ADSO write interface](https://help.sap.com/docs/SAP_BW4HANA/107a6e8a38b74ede94c833ca3b7b6f51/8127edbcf2fa488ba04dfc1751d5261d.html) · [SAP NDSO request management](https://help.sap.com/doc/ea232fa98d6d49bbbbab616287b541a2/2.0_corr/en-US/1c6a7e4fc71c4ad4a4926733599df4c7.html)
 
@@ -78,7 +78,7 @@ Later requests for that ADSO wait in sequence. Other ADSOs have independent queu
 
 ## Cancel an unfinished delivery
 
-With the 1.1 checkout, use cancellation when the original delivery cannot be completed. First upgrade the writers and provision the shared audit columns. Stop the producer for that request and confirm the status is `Writing`. Cancellation permanently removes its queued rows. [Upgrade and setup](../README.md#use-the-11-development-checkout)
+Use `mpzf_cancel_load` when the original delivery cannot be completed. First upgrade the writers and provision the shared audit columns. Stop the producer for that request and confirm the status is `Writing`. Cancellation permanently removes its queued rows. [Upgrade and setup](../README.md#upgrade-to-110)
 
 To try this after the DuckDB walkthrough, open a fresh request in `examples/consumer`. For an interrupted delivery, start with the status check and use the original request ID.
 
@@ -125,7 +125,7 @@ For small CLI exports, `mpzf_delta` checks both bounds against the committed che
 
 ## Export a fixed interval with a checkpoint
 
-With the 1.1 checkout, save this model as `models/order_lines_export.sql` after provisioning `order_lines`. The two bounds accept a nonnegative 64-bit sequence or a cursor such as `order_lines@1`. The lower bound defaults to zero. A missing upper bound uses the committed checkpoint when dbt renders the model for execution.
+Save this model as `models/order_lines_export.sql` after provisioning `order_lines`. The two bounds accept a nonnegative 64-bit sequence or a cursor such as `order_lines@1`. The lower bound defaults to zero. A missing upper bound uses the committed checkpoint when dbt renders the model for execution.
 
 ```sql
 {{ config(materialized='view') }}

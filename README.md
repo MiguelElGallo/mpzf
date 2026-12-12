@@ -6,7 +6,7 @@ For example, a report shows an order line at **100.00** while corrections to **1
 
 [Try the DuckDB walkthrough](examples/consumer/README.md) · [Install in an existing project](#use-it-in-an-existing-dbt-project) · [Run on Snowflake](docs/snowflake.md) · [See the verified results](docs/adso-verification.md)
 
-**1.1 development checkout.** Check dbt destinations before a build, export a fixed interval with a validated checkpoint and cancel an unfinished multipart delivery. The Git installation below pins the stable 1.0.1 release. To try the new operations, use the local checkout. [Set up 1.1](#use-the-11-development-checkout)
+**New in [1.1.0](https://github.com/MiguelElGallo/mpzf/releases/tag/v1.1.0)** · [Check destinations before a build](#check-destinations-before-a-build), [export a fixed interval with a checkpoint](docs/adso-dbt-design.md#export-a-fixed-interval-with-a-checkpoint) and [cancel an unfinished delivery](docs/adso-dbt-design.md#cancel-an-unfinished-delivery). Existing projects should follow the [upgrade steps](#upgrade-to-110) before using cancellation.
 
 ## Generate your first ADSO
 
@@ -38,12 +38,12 @@ Choose a dbt CLI target with an existing schema. Use the same target throughout.
 
 **Reserve the storage names before building.** Keep other models, aliases, seeds and snapshots away from `<name>__inbound`, `<name>__active`, `<name>__change_log`, `_mpzf_guard`, `_mpzf_objects`, `_mpzf_requests` and `_mpzf_request_parts`, including case variants. MPZF checks its generated views. An unrelated dbt model with a conflicting destination can replace a populated table. Prefer a dedicated schema and restrict table ownership to the provisioning role where possible.
 
-Add the Git dependency to `packages.yml`. The example in this checkout uses a local path. [v1.0.1 release](https://github.com/MiguelElGallo/mpzf/releases/tag/v1.0.1) · [Local package declaration](examples/consumer/packages.yml)
+Add the Git dependency to `packages.yml`. The bundled DuckDB example uses a [local package declaration](examples/consumer/packages.yml) so you can test the checkout directly.
 
 ```yaml
 packages:
   - git: "https://github.com/MiguelElGallo/mpzf.git"
-    revision: "v1.0.1"
+    revision: "v1.1.0"
 ```
 
 Keep `models` in your project's `model-paths`. For example, an inventory ADSO needs this entry in your `dbt_project.yml`.
@@ -67,9 +67,10 @@ dbt ls --resource-type model --resource-type seed --resource-type snapshot \
   --output json --output-keys database schema alias name
 ```
 
-Check each `alias` in the target database and schema against the reserved names above. For example, `inventory__active_view` is the generated view. If an unrelated model resolves to `inventory__active`, change its alias or destination schema first. Repeat this check when adding models or changing aliases. The [1.1 checkout](#use-the-11-development-checkout) can run this check automatically. Then provision the tables and build the views.
+For example, `inventory__active_view` is the generated view. If an unrelated model resolves to `inventory__active`, change its alias or destination schema first. Run the destination check before provisioning and building. [Enable the automatic check](#check-destinations-before-a-build) to catch new conflicts on future builds.
 
 ```sh
+dbt run-operation mpzf.mpzf_check_destinations
 dbt run-operation mpzf.mpzf_create_registered --args '{name: inventory}'
 dbt build --select tag:mpzf_adso_inventory
 dbt show --limit 5 --inline "select * from {{ ref('inventory__active_view') }}"
@@ -90,17 +91,13 @@ The Jinja macro prints one `MPZF_ADSO_BUNDLE` JSON line. The Python writer calls
 1. Give each logical load a `request_id`. Every inbound row in that load carries the same `_mpzf_request_id` and `_mpzf_seq`. The row's `_mpzf_row` distinguishes it within the load. IDs are scoped to one ADSO.
 2. For a single sealed staging relation, `mpzf_load` writes all rows and marks the request `Loaded` in one transaction. For a feed that arrives in packages, use `mpzf_begin_load`, repeat `mpzf_append_load`, then call `mpzf_finish_load` with the expected package and row counts. A successful finish moves the request from `Writing` to `Loaded`. Version 1.1 also lets you cancel an unfinished request.
 3. The shared `_mpzf_requests` table stores one row per ADSO and request ID. Use `mpzf_request_status` to read its `state`, `loaded_at` and computed `ready_to_activate` flag. `mpzf_activate` also checks eligibility inside its transaction. An earlier open request blocks later activation for that ADSO. Successful activation updates active data, writes change images, clears that load's inbound rows and records its receipt.
-4. Read the change log in sequence, row and image order. Save a committed checkpoint after processing the entire interval, including an interval with zero changes. The CLI `mpzf_delta` operation logs complete business values. For in-warehouse consumption, use `mpzf.mpzf_delta_sql`. [Checkpointed extraction](docs/adso-dbt-design.md#consume-a-delta-safely)
+4. Read the change log in sequence, row and image order. Save the returned checkpoint after processing the entire interval, including an interval with zero changes. For a fixed SQL export with a checkpoint, use `mpzf.mpzf_export_delta_sql`. For a live view, use `mpzf.mpzf_delta_sql`. The CLI `mpzf_delta` operation logs complete business values. [Checkpointed extraction](docs/adso-dbt-design.md#consume-a-delta-safely)
 
 The warehouse supplies the timestamps. A correction gives its `before` and `after` images the same activation time. Sending the current value again preserves the active row's time. A delete records the removed value and the time it took effect in the change log. To read changes in order, use `_mpzf_seq`, `_mpzf_row`, then `_mpzf_part`. [Logical-load walkthrough](examples/consumer/README.md#write-one-logical-load-in-packages) · [Change-log query](examples/consumer/README.md#read-the-change-log)
 
-## Use the 1.1 development checkout
+## Check destinations before a build
 
-The included DuckDB example installs the checkout through a local dependency. In another project, set the MPZF entry in `packages.yml` to `- local: /path/to/mpzf` under `packages`, then run `dbt deps`. Use the same profile and target for every step.
-
-1. Pause the writers sharing the target schema. Upgrade all of them before using cancellation. Older clients may return a saved package receipt after cancellation.
-2. With the provisioning role, run `dbt run-operation mpzf.mpzf_create_registered --args '{name: inventory}'` for each registered ADSO. Substitute its name. This adds nullable `cancelled_at` and `cancel_reason` fields to the shared request table. You can repeat provisioning after an interruption. For 0.1 or 0.2 storage, keep the 1.1 dependency and also run the [view regeneration and build commands](#from-01-or-02).
-3. Put the destination check first in the root project's `on-run-start` list in `dbt_project.yml`. Run `dbt run-operation mpzf.mpzf_check_destinations` to inspect the project immediately. Resolve any collisions, run your build, then resume writers.
+To check automatically, put this hook first in the root project's `on-run-start` list in `dbt_project.yml`. The bundled example enables it. To inspect the project immediately, run `dbt run-operation mpzf.mpzf_check_destinations` with the same profile, target and variables as your build.
 
 ```yaml
 on-run-start:
@@ -109,23 +106,21 @@ on-run-start:
 
 The hook checks the resolved destinations of enabled models, seeds and snapshots across the project, even outside the build selection. It compares aliases in the target database and schema with the reserved names, including case variants. It skips ephemeral models. An alias like `OLD_STOCK__ACTIVE` blocks a full refresh even if you have removed `old_stock` from the registry. Rename the alias or move the unrelated model to another schema. Restrict direct DDL and review custom SQL separately, since it can write to destinations outside dbt's graph. [Example project](examples/consumer/dbt_project.yml)
 
-| Task | 1.1 operation |
-| --- | --- |
-| Publish a complete, repeatable delta with a terminal cursor | [`mpzf_export_delta_sql`](docs/adso-dbt-design.md#export-a-fixed-interval-with-a-checkpoint) |
-| Discard an unfinished delivery and let the next request proceed | [`mpzf_cancel_load`](docs/adso-dbt-design.md#cancel-an-unfinished-delivery) |
+## Upgrade to 1.1.0
 
-## Upgrade to 1.0.1
+1. Pause load and activation jobs that share the target schema. Upgrade all writers before using cancellation. Older clients may return a saved package receipt for a cancelled delivery.
+2. Set the MPZF revision in each project's `packages.yml` to `v1.1.0` and run `dbt deps`. Use the existing target with the exact database and schema spelling from the catalog.
+3. Run `dbt run-operation mpzf.mpzf_check_destinations` in each project. Resolve any conflicts. To repeat the check on future builds, [enable the hook](#check-destinations-before-a-build).
+4. With the provisioning role, run `dbt run-operation mpzf.mpzf_create_registered --args '{name: inventory}'` for each registered ADSO, substituting its name. This adds nullable `cancelled_at` and `cancel_reason` columns to the shared request table. You can repeat provisioning after an interruption.
+5. If upgrading from 0.1 or 0.2, complete the [additional view upgrade](#from-01-or-02) below. Run your build and verify the reports and queued requests before resuming the writers.
 
-### From 1.0.0
-
-Set the MPZF revision in `packages.yml` to `v1.0.1` and run `dbt deps` in each project. Existing generated models and warehouse storage are compatible with 1.0.1.
+Existing generated models from 1.0.0 and 1.0.1 work without regeneration. Cancellation permanently removes the selected request's inbound rows and retires its ID. [When to cancel a delivery](docs/adso-dbt-design.md#cancel-an-unfinished-delivery)
 
 ### From 0.1 or 0.2
 
-Pause older load and activation clients. Set the MPZF revision in `packages.yml` to `v1.0.1`, run `dbt deps` in each project, and run these commands per ADSO against its existing target. Schedule the commands together because existing views defined with `SELECT *` can require rebuilding as soon as the physical tables gain a column. The provisioning role needs permission to alter the managed tables. The role that builds the change-log view also needs `SELECT` on the shared `_mpzf_requests` table.
+Follow steps 1–4 above. After provisioning each ADSO, regenerate its views and build them against the same target. Schedule these commands together because existing views defined with `SELECT *` can require rebuilding as soon as the physical tables gain a column. The provisioning role needs permission to alter the managed tables. The role that builds the change-log view also needs `SELECT` on the shared `_mpzf_requests` table.
 
 ```sh
-dbt run-operation mpzf.mpzf_create_registered --args '{name: order_lines}'
 python3 dbt_packages/mpzf/scripts/generate_adso.py order_lines
 dbt build --select tag:mpzf_adso_order_lines
 ```

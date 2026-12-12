@@ -35,7 +35,7 @@ dbt run-operation mpzf.mpzf_create_registered --profiles-dir . --args '{name: or
 dbt build --profiles-dir . --select tag:mpzf_adso_order_lines
 ```
 
-The 1.1 example runs `mpzf_check_destinations` at the start of each build. It checks all enabled models, seeds and snapshots for aliases that could replace ADSO storage. To inspect the project separately, run `dbt run-operation mpzf.mpzf_check_destinations --profiles-dir .`. [Configure the hook in another project](../../README.md#use-the-11-development-checkout)
+The 1.1 example runs `mpzf_check_destinations` at the start of each build. It checks all enabled models, seeds and snapshots for aliases that could replace ADSO storage. To inspect the project separately, run `dbt run-operation mpzf.mpzf_check_destinations --profiles-dir .`. [Configure the hook in another project](../../README.md#check-destinations-before-a-build)
 
 The build exposes the three durable tables through views. The example also
 registers `inventory` with the single key `sku`. To create it, replace
@@ -46,7 +46,7 @@ bundle under the current project's `models/adsos/<name>/`. Pass
 `--project-dir` to target another project, and use `--target`, `--profile`,
 `--profiles-dir` or `--dbt` as needed. An identical bundle is a no-op.
 For customized models, preview the bundle and merge changes in place so
-dbt can resolve downstream references. [Upgrade instructions](../../README.md#upgrade-to-101)
+dbt can resolve downstream references. [Upgrade instructions](../../README.md#upgrade-to-110)
 
 To inspect the bundle without writing files, run the macro directly.
 

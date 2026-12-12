@@ -1,8 +1,8 @@
 # ADSO verification
 
-## Version 1.1 development checks
+## Version 1.1.0
 
-On December 11–12, 2026, the [acceptance suite](../tests/acceptance/README.md#11-lifecycle-cases) passed on DuckDB 2.0.1 with dbt 2.0.17 and 2.0.19 and on Snowflake with dbt 2.0.17. [Try the development checkout](../README.md#use-the-11-development-checkout)
+On December 11–12, 2026, the [acceptance suite](../tests/acceptance/README.md#11-lifecycle-cases) passed on DuckDB 2.0.1 with dbt 2.0.17 and 2.0.19 and on Snowflake with dbt 2.0.17. [Install 1.1.0](../README.md#use-it-in-an-existing-dbt-project) · [Upgrade an existing project](../README.md#upgrade-to-110)
 
 | Check | Observed result |
 | --- | --- |
@@ -32,7 +32,7 @@ The published [v1.0.1 package](https://github.com/MiguelElGallo/mpzf/releases/ta
 
 On Snowflake with dbt 2.0.17, the acceptance suite and a separate read of the physical tables and generated views agreed on seven active keys and 21 ordered images. All eleven requests were activated and both inbound queues were empty. The [Snowflake walkthrough](snowflake.md) produced quantity 12 for `SKU-1`.
 
-On December 11, 2026, a DuckDB project upgraded from the published `v1.0.0` package to the 1.0.1 candidate on dbt 2.0.17. The installed writer succeeded even with a consumer macro named `generate_adso`. Existing generated files, receipts, timestamps, pending rows and reports survived the upgrade. A partially written delivery resumed at row 4. A later sealed delivery waited its turn and advanced the checkpoint to `inventory@3` with zero new images. [Upgrade instructions](../README.md#upgrade-to-101)
+On December 11, 2026, a DuckDB project upgraded from the published `v1.0.0` package to the 1.0.1 candidate on dbt 2.0.17. The installed writer succeeded even with a consumer macro named `generate_adso`. Existing generated files, receipts, timestamps, pending rows and reports survived the upgrade. A partially written delivery resumed at row 4. A later sealed delivery waited its turn and advanced the checkpoint to `inventory@3` with zero new images. [1.0.1 upgrade instructions](https://github.com/MiguelElGallo/mpzf/blob/v1.0.1/README.md#upgrade-to-101)
 
 In the DuckDB walkthrough, a five-row delivery in two packages stayed in `Writing` until the producer confirmed both counts. Activation selected inbound row 4 for `(A, 1)` and row 5 for `(A, 2)`. The delta from `order_lines@1` through `order_lines@2` contained `before 100.00`, `after 125.00` and `delete 9.00`. Resuming at `order_lines@2` returned only the checkpoint. [Reproduce the walkthrough](../examples/consumer/README.md)
 
