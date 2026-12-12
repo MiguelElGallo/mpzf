@@ -48,7 +48,7 @@
 {%- endmacro %}
 
 {% macro mpzf_request_id(value) -%}
-  {% if value is not string or not value or '\x00' in value %}
+  {% if value is not string or not value or modules.re.search('\\x00', value) %}
     {{ mpzf.mpzf_error('request_id must be a nonempty string without NUL') }}
   {% endif %}
 {%- endmacro %}
@@ -130,8 +130,21 @@
       {{ exceptions.raise_compiler_error('MPZF_BACKEND Snowflake requires QUOTED_IDENTIFIERS_IGNORE_CASE = FALSE') }}
     {% endif %}
   {% endif %}
+  {% do mpzf.mpzf_require_target_schema() %}
 {%- endmacro %}
 
+{% macro mpzf_require_target_schema() -%}
+  {% set query %}
+    select count(*)
+    from {% if target.type == 'snowflake' %}{{ mpzf.mpzf_q(target.database) }}.{% endif %}information_schema.schemata
+    where {{ mpzf.mpzf_equal('catalog_name', mpzf.mpzf_literal(target.database)) }}
+      and {{ mpzf.mpzf_equal('schema_name', mpzf.mpzf_literal(target.schema)) }}
+  {% endset %}
+  {% if run_query(query).rows[0][0] != 1 %}
+    {{ exceptions.raise_compiler_error('MPZF_BACKEND target ' ~ mpzf.mpzf_q(target.database)
+        ~ '.' ~ mpzf.mpzf_q(target.schema) ~ ' must be an existing schema with exact catalog spelling') }}
+  {% endif %}
+{%- endmacro %}
 
 {% macro mpzf_column_info(database, schema, identifier) -%}
   {% set sql %}

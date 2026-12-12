@@ -31,7 +31,7 @@ Precision ranges from 1 through 38 and scale from 0 through the smaller of preci
 - `_mpzf_row` has type `int64`. Supply each integer from 1 through the package row count exactly once. Preserve that order on retries. MPZF offsets each package's numbers by the accepted row count so the greatest inbound ordinal wins for each complete key.
 - `_mpzf_op` has type `text`. An `upsert` supplies the full replacement row. A `delete` supplies every key field and a typed `NULL` for every non-key field. Each row needs a complete key. An active record stays in place if its key never appears in the delivery. Deleting an absent key produces zero images.
 
-The producer supplies a 64-digit hexadecimal SHA-256 digest of its immutable payload, including row order and operations. MPZF validates the format and compares it with a saved receipt on retry. It trusts the producer's digest. Reusing an accepted request or package ID with its original digest returns the receipt even if the stage has since changed. Give corrections a new request ID.
+The producer supplies a 64-digit hexadecimal SHA-256 digest of its immutable payload, including row order and operations. MPZF validates the format and compares it with a saved receipt on retry. It trusts the producer's digest. For requests in `Writing`, `Loaded` or `Activated`, retrying an accepted load or package with its original digest returns the receipt even if the stage has since changed. Cancellation retires the ID. Give corrections a new request ID.
 
 ## What happens to a request
 
@@ -44,19 +44,20 @@ For example, start with order line `(A,1)` at 100.00. Load a request with replac
 
 ## Logical loads and the completion signal
 
-A **logical load** is one request for one ADSO. All its physical inbound rows carry the same `_mpzf_request_id` and `_mpzf_seq`. The caller supplies the ID; the warehouse allocates the sequence when the request opens. `_mpzf_row` orders the records across the entire request, including repeated business keys in different packages.
+A **logical load** is one request for one ADSO. All its physical inbound rows carry the same `_mpzf_request_id` and `_mpzf_seq`. The caller supplies a nonempty ID without a NUL character. The warehouse allocates the sequence when the request opens. `_mpzf_row` orders the records across the entire request, including repeated business keys in different packages.
 
 | Request state | Durable evidence | Activation |
 | --- | --- | --- |
 | `Writing` | `mpzf_begin_load` recorded the request. Each successful append records a package, its digest and row count together with its inbound rows. | Blocked, even if some or all expected rows are visible. |
 | `Loaded` | `mpzf_finish_load` matched the expected package and row counts, validated inbound, and recorded `loaded_at`. A one-step load reaches this state in one transaction. | Eligible when this is the oldest pending request for the ADSO. |
 | `Activated` | The transaction committed the active changes, delta and activation receipt. `activated_at` records this transition. | A retry returns the saved activation receipt. |
+| `Cancelled` (1.1) | An operator discarded the unfinished delivery. The receipt retains the original counts, cancellation reason and time. | The queue skips this sequence. The request ID stays retired. |
 
 The shared `_mpzf_requests` table holds one row per `(object_name, request_id)`. The read-only `mpzf_request_status` operation also returns `ready_to_activate`, calculated from the pending requests for that object. The activation operation checks the same conditions under the writer lock. `loaded_at` records the successful finish operation in the warehouse transaction. Readers see it after commit. A one-step load sets `started_at` and `loaded_at` together. If a multipart producer disconnects mid-load, the request stays `Writing`. It can resume at the next package or replay the last one.
 
-Package numbers start at one and must be consecutive. Package-local row numbers also start at one. `_mpzf_request_parts` records the request-wide offset, row count and supplied digest for each accepted package. Replaying a committed package with the same digest returns its receipt, including after activation. A different digest for the same package fails. A producer closes the load with its expected totals, including `0` packages and `0` rows for an empty delivery.
+Package numbers start at one and must be consecutive. Package-local row numbers also start at one. `_mpzf_request_parts` records the request-wide offset, row count and supplied digest for each accepted package. Replaying a committed package with the same digest returns its receipt in `Writing`, `Loaded` and `Activated`. A different digest for the same package fails. A producer closes the load with its expected totals, including `0` packages and `0` rows for an empty delivery.
 
-When migrating from 0.1 or 0.2, pause old load and activation clients before upgrading them. Version 0.1 activators recognized only `Loaded` as pending and could otherwise skip a new `Writing` request. Provisioning fills in IDs on already queued rows from the existing receipt and sequence. A write to an older object can also trigger its upgrade. The read-only status and JSON delta operations can inspect older receipts and images before migration. [Upgrade from 0.1 or 0.2](../README.md#from-01-or-02)
+When migrating from 0.1 or 0.2, pause old load and activation clients before upgrading them. Version 0.1 activators recognized only `Loaded` as pending and could otherwise skip a new `Writing` request. Provisioning fills in IDs on already queued rows from the existing receipt and sequence. A write to an older object can also trigger its upgrade. The read-only status and JSON delta operations can inspect older receipts and images before migration. [Upgrade from 0.1 or 0.2](../README.md#upgrade-to-110)
 
 SAP's ADSO write interface documents both one-step writes and a caller-managed open, send-packages, close sequence. Its NDSO administration guide describes monitoring the load and selecting a completed load for activation. The state names, expected-count checks and per-object FIFO rule above are the package's implementation. [SAP ADSO write interface](https://help.sap.com/docs/SAP_BW4HANA/107a6e8a38b74ede94c833ca3b7b6f51/8127edbcf2fa488ba04dfc1751d5261d.html) · [SAP NDSO request management](https://help.sap.com/doc/ea232fa98d6d49bbbbab616287b541a2/2.0_corr/en-US/1c6a7e4fc71c4ad4a4926733599df4c7.html)
 
@@ -73,7 +74,30 @@ order by part
 
 Replay an uncertain append with its original part number and digest, or resume at the next consecutive part. Supply the producer's original totals to `mpzf_finish_load`. Using the observed partial counts could publish an incomplete delivery. Use `0` packages and `0` rows only for a genuinely empty delivery. Once `Loaded` and first in the queue, activate the original ID. For `Activated`, replaying activation returns the saved result.
 
-An unfinished request stays open until the producer completes it. If input is lost, pause that ADSO's producer and recover the original data before continuing. Later requests for that ADSO wait in sequence. Other ADSOs have independent queues. Writers in a schema all update `_mpzf_guard`, so overlapping writes can contend. Retry failed transactions with their original IDs. [Request operations](../macros/requests.sql) · [Transaction guard](../macros/transactions.sql)
+Later requests for that ADSO wait in sequence. Other ADSOs have independent queues. Writers in a schema all update `_mpzf_guard`, so overlapping writes can contend. After a timeout, check the request status before retrying with the original ID. [Request operations](../macros/requests.sql) · [Transaction guard](../macros/transactions.sql)
+
+## Cancel an unfinished delivery
+
+Use `mpzf_cancel_load` when the original delivery cannot be completed. First upgrade the writers and provision the shared audit columns. Stop the producer for that request and confirm the status is `Writing`. Cancellation permanently removes its queued rows. [Upgrade and setup](../README.md#upgrade-to-110)
+
+To try this after the DuckDB walkthrough, open a fresh request in `examples/consumer`. For an interrupted delivery, start with the status check and use the original request ID.
+
+```sh
+dbt run-operation mpzf.mpzf_begin_load --profiles-dir . \
+  --args '{name: order_lines, request_id: delivery_43}'
+dbt run-operation mpzf.mpzf_request_status --profiles-dir . \
+  --args '{name: order_lines, request_id: delivery_43}'
+dbt run-operation mpzf.mpzf_cancel_load --profiles-dir . \
+  --args '{name: order_lines, request_id: delivery_43, reason: "Source delivery withdrawn"}'
+dbt run-operation mpzf.mpzf_request_status --profiles-dir . \
+  --args '{name: order_lines, request_id: delivery_43}'
+```
+
+MPZF checks the state under the writer lock. It removes that request's inbound rows and records `Cancelled`, `cancelled_at` in UTC and `cancel_reason` in the same transaction. The part receipts, input count and start time remain available for audit. The original delivery can have zero accepted parts. If finish commits first, the state is `Loaded` and cancellation fails.
+
+Supply a nonblank reason without a NUL character. Choose a reason suitable for the shared request table and command logs. A retry must match the exact reason, including case and spaces. It returns the original cancellation time. The request ID stays retired, including for previously accepted part retries. Send any replacement as a new request.
+
+For example, consider an active quantity of 12 at checkpoint 1, an open request at sequence 2 and a sealed correction to 31 at sequence 3. Cancelling sequence 2 keeps the active quantity at 12 and checkpoint at 1. The next eligible request is now sequence 3. Its activation writes `before 12` and `after 31` and advances the checkpoint to 3. The journal contains only the published changes.
 
 ## Consume a delta safely
 
@@ -81,7 +105,7 @@ Keep one cursor per consumer, environment, database, schema and ADSO. Start at s
 
 Process images in `(_mpzf_seq, _mpzf_row, _mpzf_part)` order. For an update, position `0` holds the previous value and position `1` the replacement. A `new` or `delete` uses only position `0`. Values retain their stored signs. Deleting an active key preserves its previous business values in history, so include the journal in your access and retention policy.
 
-For a repeatable SQL export, first read the committed upper bound in the ADSO's database and schema. Stop if the query returns no ready object or a value below your saved cursor.
+For a fixed interval and a terminal cursor in 1.1, use the [checkpointed export](#export-a-fixed-interval-with-a-checkpoint). For the original `mpzf_delta_sql` interface, first read the committed upper bound in the ADSO's database and schema. Stop if the query returns no ready object or a value below your saved cursor.
 
 ```sql
 select checkpoint
@@ -99,6 +123,38 @@ If the saved cursor is 1 and the query returns 2, the following dbt model reads 
 
 For small CLI exports, `mpzf_delta` checks both bounds against the committed checkpoint. With `--log-format text --log-level info`, parse the JSON after each `MPZF_RESULT ` marker. Require a successful exit and the terminal `checkpoint` record before saving progress. Equal bounds return just the checkpoint. Use a parser that preserves 64-bit integers for `seq`, `row` and `int64` fields. Decimals arrive as strings. The log includes complete business values, so restrict access to CLI output and dbt logs. For activation times use the change-log view or the SQL macro. [CLI example](../examples/consumer/README.md#read-the-change-log) · [Delta macros](../macros/delta.sql)
 
+## Export a fixed interval with a checkpoint
+
+Save this model as `models/order_lines_export.sql` after provisioning `order_lines`. The two bounds accept a nonnegative 64-bit sequence or a cursor such as `order_lines@1`. The lower bound defaults to zero. A missing upper bound uses the committed checkpoint when dbt renders the model for execution.
+
+```sql
+{{ config(materialized='view') }}
+{{ mpzf.mpzf_export_delta_sql('order_lines', after_seq=var('orders_after', 0)) }}
+```
+
+After the two deliveries in the walkthrough, build the model from `examples/consumer` with the last cursor the destination committed. Read the stored view through a downstream `ref()` with an explicit order.
+
+```sh
+dbt build --profiles-dir . --select order_lines_export --vars '{orders_after: "order_lines@1"}'
+```
+
+```sql
+select * from {{ ref('order_lines_export') }}
+order by case when "_mpzf_record_type" = 'change' then 0 else 1 end,
+         "_mpzf_seq", "_mpzf_row", "_mpzf_part"
+```
+
+| `_mpzf_record_type` | `_mpzf_cursor` | `_mpzf_image` | `amount` |
+| --- | --- | --- | ---: |
+| change | NULL | before | 100.00 |
+| change | NULL | after | 125.00 |
+| change | NULL | delete | 9.00 |
+| checkpoint | order_lines@2 | NULL | NULL |
+
+Change rows carry the original business types, image identity and activation time. The final row carries the validated upper cursor and typed nulls in the change fields. An empty interval returns that one row. MPZF rejects future, reversed and foreign-object bounds, including on an empty journal.
+
+The view keeps its fixed upper bound across later activations. Rebuild to capture a new one. To reproduce an interval after a downstream write fails, pass both original bounds, for example `after_seq=1, through_seq=2`. Commit the cursor with all the destination changes, or deduplicate by image identity on retry. Save the returned cursor if it is newer, even when the checkpoint is the only row. Equal bounds return the same cursor. [Delta macros](../macros/delta.sql)
+
 ## Row timestamps
 
 MPZF records the warehouse processing time as a time-zone-aware SQL value. Staging supplies only the input ordinal, operation and business columns. The producer can track its own business event time separately. The three column names and the rules below are MPZF conventions for the SAP-inspired table roles.
@@ -107,7 +163,7 @@ MPZF records the warehouse processing time as a time-zone-aware SQL value. Stagi
 | --- | --- | --- |
 | Inbound table and view, `_mpzf_received_at` | All rows accepted by one append share a time. A one-step load uses that same instant for its load receipt. Closing a multipart load preserves each package's receive time. | Queued one-step rows recover the recorded `loaded_at`. Earlier multipart loads have no per-package receive time. |
 | Active table and view, `_mpzf_last_changed_at` | The activation that inserted the key or changed its stored value. Resending an identical value preserves the existing timestamp. | The latest effective `new` or `after` image for the complete key identifies its activation receipt. If that receipt has no time, the result is `NULL`. |
-| Change-log view and bounded `mpzf_delta_sql`, `_mpzf_activated_at` | Every image from an activation shows its receipt's time, including both sides of an update and the old value on a delete. | The view joins the physical journal to the shared receipt by ADSO name and request sequence. A missing historical time appears as `NULL`. |
+| Change-log view, `mpzf_delta_sql` and `mpzf_export_delta_sql`, `_mpzf_activated_at` | Every image from an activation shows its receipt's time, including both sides of an update and the old value on a delete. | The view joins the physical journal to the shared receipt by ADSO name and request sequence. A missing historical time appears as `NULL`. |
 
 Activation captures the time once inside the transaction. A failure rolls back the receipt and row changes together. Successful retries and rebuilding the views preserve the recorded instants. The raw journal stores image identity and business values. The JSON `mpzf_delta` operation retains its change and checkpoint format. A request can produce several images at the same instant, so sort by sequence, input row and image position.
 

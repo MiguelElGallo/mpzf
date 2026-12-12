@@ -3,6 +3,8 @@ version: '1.0.0'
 config-version: 2
 profile: mpzf_example
 model-paths: [models]
+on-run-start:
+  - "{{ mpzf.mpzf_check_destinations() }}"
 
 vars:
   mpzf_adsos:

@@ -745,6 +745,465 @@ def verify_alias_guard(dbt, definition, pending):
     verify_state(dbt, definition, [], pending)
 
 
+def verify_build_guard(dbt, adapter):
+    project = dbt.project / "dbt_project.yml"
+    original = project.read_text(encoding="utf-8")
+    config = json.loads(original)
+    config["on-run-start"] = ["{{ mpzf.mpzf_check_destinations() }}"]
+    project.write_text(json.dumps(config), encoding="utf-8")
+    model = dbt.project / "models" / "native_destination_probe.sql"
+    selection = ("build", "--select", model.stem, "--full-refresh")
+    alias = "alias='LINE_NOTES__ACTIVE', materialized='table'"
+    try:
+        model.write_text(
+            "{{ config(" + alias + ") }}\nselect 1 as probe\n", encoding="utf-8"
+        )
+        dbt.run(
+            *selection,
+            expected_error=(
+                "MPZF_INPUT ",
+                "reserved physical relation name",
+                "native_destination_probe",
+                "LINE_NOTES__ACTIVE",
+            ),
+        )
+        if adapter == "duckdb":
+            model.write_text(
+                "{{ config("
+                + alias
+                + ", schema='native_acceptance') }}\nselect 1 as probe\n",
+                encoding="utf-8",
+            )
+            dbt.operation("mpzf.mpzf_check_destinations")
+            dbt.run(*selection)
+            if dbt.local:
+                verify_unselected_destination_collisions(dbt, selection)
+    finally:
+        model.unlink(missing_ok=True)
+        project.write_text(original, encoding="utf-8")
+
+
+def verify_unselected_destination_collisions(dbt, selection):
+    cases = (
+        ("seed", "LINE_NOTES__CHANGE_LOG", {}),
+        (
+            "snapshot",
+            "_MPZF_REQUESTS",
+            {"strategy": "check", "unique_key": "probe", "check_cols": "all"},
+        ),
+    )
+    for kind, alias, config in cases:
+        folder = dbt.project / f"{kind}s"
+        folder.mkdir(exist_ok=True)
+        node = f"native_destination_{kind}"
+        resource = {"name": node, "config": {"alias": alias, **config}}
+        files = {}
+        if kind == "seed":
+            files[folder / f"{node}.csv"] = "id\n1\n"
+        else:
+            resource["relation"] = "ref('native_destination_probe')"
+        files[folder / f"{node}.yml"] = json.dumps(
+            {"version": 2, f"{kind}s": [resource]}
+        )
+        try:
+            for path, content in files.items():
+                path.write_text(content, encoding="utf-8")
+            dbt.run(
+                *selection,
+                expected_error=(
+                    "MPZF_INPUT ",
+                    "reserved physical relation name",
+                    node,
+                    alias,
+                ),
+            )
+        finally:
+            for path in files:
+                path.unlink(missing_ok=True)
+
+
+def verify_exact_schema_guard(dbt, definition):
+    diagnostic = (
+        "MPZF_BACKEND ",
+        '."MAIN"',
+        "must be an existing schema with exact catalog spelling",
+    )
+    local_profile(dbt.project, schema="MAIN")
+    try:
+        dbt.operation(
+            "mpzf_create_registered",
+            {"name": definition["name"]},
+            expected_error=diagnostic,
+        )
+        dbt.operation(
+            "native_read_export",
+            {"name": definition["name"], "columns": definition["columns"]},
+            expected_error=diagnostic,
+        )
+    finally:
+        local_profile(dbt.project)
+
+
+def export_rows(definition, images, activation_times, checkpoint):
+    cursor = f"{definition['name']}@{checkpoint}"
+    final_row = ["checkpoint", cursor, *([None] * (5 + len(definition["columns"])))]
+    return [
+        [
+            "change",
+            None,
+            image["seq"],
+            image["row"],
+            image["part"],
+            image["image"],
+            activation_times[image["seq"]],
+            *values(definition, image["data"]),
+        ]
+        for image in images
+    ] + [final_row]
+
+
+def verify_lifecycle_features(dbt, warehouse, final_state):
+    definition, history, activation_times = final_state
+    name = definition["name"]
+    previous = int(history[-1]["cursor"].rsplit("@", 1)[1])
+    cancelled_seq, corrected_seq = previous + 1, previous + 2
+    images = history[:-1]
+    active = rows(EXPECTED / f"{name}.active.ndjson")
+    before = next(
+        row for row in active if row["order_id"] == "A" and row["line_no"] == 1
+    )
+    removed = next(row for row in active if row["order_id"] == "é")
+    revised = {**before, "note": "approved correction"}
+
+    def stage_request(request, records):
+        dbt.stage(definition, records)
+        digest = hashlib.sha256(json.dumps(records).encode()).hexdigest()
+        return load_args(name, request, digest, warehouse["schema"])
+
+    cancellation = {
+        "name": name,
+        "request_id": r"\x00" if dbt.local else "withdrawn-delivery",
+    }
+    if dbt.local:
+        dbt.operation(
+            "mpzf_begin_load",
+            {**cancellation, "request_id": "withdrawn\x00delivery"},
+            expected_error="request_id must be a nonempty string without NUL",
+        )
+    dbt.operation("mpzf_begin_load", cancellation)
+    provisional = [
+        {"row": 1, "op": "upsert", "data": {**before, "note": "unconfirmed"}}
+    ]
+    append = {**stage_request(cancellation["request_id"], provisional), "part": 1}
+    dbt.operation("mpzf_append_load", append)
+    (received,) = dbt.operation(
+        "native_inbound_stamps", {"name": name, "seq": cancelled_seq}
+    )
+    pending = inbound_rows(
+        definition,
+        cancelled_seq,
+        cancellation["request_id"],
+        provisional,
+        received["stamps"][0],
+    )
+    empty_part = {**stage_request(cancellation["request_id"], []), "part": 2}
+    dbt.operation("mpzf_append_load", empty_part)
+    writing = status(dbt, cancellation, "Writing", cancelled_seq, 1, 2)
+    part_ledger = dbt.operation("native_request_parts", cancellation)
+    equal_json(
+        part_ledger,
+        [[[1, append["sha256"], 1, 1], [2, empty_part["sha256"], 0, None]]],
+        "accepted part digests",
+    )
+
+    correction = {"name": name, "request_id": "approved-delivery"}
+    records = [
+        {"row": 1, "op": "upsert", "data": revised},
+        {
+            "row": 2,
+            "op": "delete",
+            "data": {key: removed[key] for key in definition["primary_key"]},
+        },
+    ]
+    dbt.operation("mpzf_load", stage_request(correction["request_id"], records))
+    blocked = status(dbt, correction, "Loaded", corrected_seq, 2, 1, blocked=True)
+    remaining = inbound_rows(
+        definition,
+        corrected_seq,
+        correction["request_id"],
+        records,
+        blocked["loaded_at"],
+    )
+    dbt.operation(
+        "mpzf_activate", correction, expected_error="after earlier pending request"
+    )
+    verify_build_guard(dbt, warehouse["adapter"])
+    if dbt.local:
+        verify_exact_schema_guard(dbt, definition)
+    verify_state(
+        dbt, definition, images, [*pending, *remaining], activated_at=activation_times
+    )
+    equal_json(
+        dbt.operation("mpzf_request_status", cancellation),
+        [writing],
+        "guard preserves writing receipt",
+    )
+    equal_json(
+        dbt.operation("mpzf_request_status", correction),
+        [blocked],
+        "guard preserves loaded receipt",
+    )
+    cancel_args = {**cancellation, "reason": "supplier's café feed withdrawn"}
+    if dbt.local:
+        cancel_args["reason"] += r"\x00"
+        dbt.operation(
+            "mpzf_cancel_load",
+            {**cancel_args, "reason": "withdrawn\x00delivery"},
+            expected_error="reason must be a nonblank string without NUL",
+        )
+    if warehouse["adapter"] == "duckdb":
+        dbt.operation("native_cancel_fault", {"enabled": True})
+        try:
+            dbt.operation(
+                "mpzf_cancel_load",
+                cancel_args,
+                expected_error=("Duplicate key", "violates unique constraint"),
+            )
+            verify_state(
+                dbt,
+                definition,
+                images,
+                [*pending, *remaining],
+                activated_at=activation_times,
+            )
+            equal_json(
+                dbt.operation("mpzf_request_status", cancellation),
+                [writing],
+                "cancellation rollback preserves receipt",
+            )
+            equal_json(
+                dbt.operation("native_request_parts", cancellation),
+                part_ledger,
+                "cancellation rollback preserves part ledger",
+            )
+        finally:
+            dbt.operation("native_cancel_fault", {"enabled": False})
+
+    dbt.operation(
+        "mpzf_cancel_load",
+        {**cancel_args, "reason": " \t"},
+        expected_error="reason must be a nonblank string without NUL",
+    )
+    dbt.operation(
+        "mpzf_cancel_load",
+        {**correction, "reason": "too late"},
+        expected_error="only a Writing multipart request can be cancelled",
+    )
+    (cancelled,) = dbt.operation("mpzf_cancel_load", cancel_args)
+    cancelled_at = cancelled["cancelled_at"]
+    if not cancelled_at.endswith("Z") or cancelled_at < writing["started_at"]:
+        raise AssertionError(f"Invalid UTC cancellation time {cancelled_at!r}")
+    equal_json(
+        cancelled,
+        {
+            **writing,
+            "state": "Cancelled",
+            "cancelled_at": cancelled_at,
+            "cancel_reason": cancel_args["reason"],
+        },
+        "cancelled status and audit",
+    )
+    equal_json(
+        dbt.operation("mpzf_cancel_load", cancel_args),
+        [cancelled],
+        "cancellation replay",
+    )
+    dbt.operation(
+        "mpzf_cancel_load",
+        {**cancel_args, "reason": "different reason"},
+        expected_error="cancellation reason differs",
+    )
+    for operation, args in (
+        ("mpzf_begin_load", cancellation),
+        ("mpzf_append_load", append),
+        ("mpzf_finish_load", {**cancellation, "expected_parts": 2, "expected_rows": 1}),
+        ("mpzf_activate", cancellation),
+        ("mpzf_load", {key: value for key, value in append.items() if key != "part"}),
+    ):
+        dbt.operation(operation, args, expected_error="request is cancelled")
+    equal_json(
+        dbt.operation("mpzf_request_status", cancellation),
+        [cancelled],
+        "cancelled receipt remains terminal",
+    )
+    equal_json(
+        dbt.operation("native_request_parts", cancellation),
+        part_ledger,
+        "cancellation retains accepted parts",
+    )
+    verify_state(dbt, definition, images, remaining, activated_at=activation_times)
+    equal_json(
+        dbt.operation("mpzf_delta", {"name": name}),
+        history,
+        "cancellation leaves checkpoint and history unchanged",
+    )
+    status(dbt, correction, "Loaded", corrected_seq, 2, 1)
+
+    changes = [
+        {
+            "type": "change",
+            "object": name,
+            "seq": corrected_seq,
+            "row": row,
+            "part": part,
+            "image": kind,
+            "data": data,
+        }
+        for row, part, kind, data in [
+            (1, 0, "before", before),
+            (1, 1, "after", revised),
+            (2, 0, "delete", removed),
+        ]
+    ]
+    verify_bounded_export(
+        dbt, definition, images, activation_times, previous, correction, changes
+    )
+
+
+def verify_bounded_export(
+    dbt, definition, images, activation_times, previous, correction, changes
+):
+    name = definition["name"]
+    corrected_seq = changes[0]["seq"]
+    export = dbt.project / "models" / f"{name}__export_consumer.sql"
+    export.write_text(
+        "{{ config(materialized='view') }}\n"
+        + "{{ mpzf.mpzf_export_delta_sql('"
+        + name
+        + "', after_seq=1) }}\n",
+        encoding="utf-8",
+    )
+    dbt.run("build", "--select", export.stem)
+
+    def read_export(expected, **bounds):
+        args = {"name": name, "columns": definition["columns"], **bounds}
+        equal_json(
+            dbt.operation("native_read_export", args),
+            [expected],
+            "bounded export rows and checkpoint",
+        )
+
+    initial = export_rows(
+        definition,
+        [image for image in images if image["seq"] > 1],
+        activation_times,
+        previous,
+    )
+    read_export(initial, frozen=True)
+    (schema,) = dbt.operation("native_schema_columns")
+    export_types = {
+        column: kind
+        for table, column, kind, _ in schema
+        if table.lower() == export.stem
+    }
+    change_types = {
+        column: kind
+        for table, column, kind, _ in schema
+        if table.lower() == f"{name}__change_log_view"
+    }
+    expected_columns = {
+        "_mpzf_seq",
+        "_mpzf_row",
+        "_mpzf_part",
+        "_mpzf_image",
+        "_mpzf_activated_at",
+        *(column["name"] for column in definition["columns"]),
+    }
+    export_metadata = {"_mpzf_record_type", "_mpzf_cursor"}
+    equal_json(sorted(change_types), sorted(expected_columns), "change-log columns")
+    equal_json(
+        sorted(export_types),
+        sorted(expected_columns | export_metadata),
+        "export columns",
+    )
+    equal_json(
+        {column: export_types[column] for column in change_types},
+        change_types,
+        "export preserves change types",
+    )
+    for column in export_metadata:
+        if export_types[column].upper() not in ("VARCHAR", "TEXT"):
+            raise AssertionError(
+                f"Unexpected export type for {column}: {export_types[column]}"
+            )
+
+    dbt.operation(
+        "native_read_export",
+        {
+            "name": name,
+            "columns": definition["columns"],
+            "through_seq": corrected_seq - 1,
+        },
+        expected_error="cursor exceeds the committed checkpoint",
+    )
+    equal_json(
+        dbt.operation("mpzf_activate", correction),
+        [
+            {
+                "request_id": correction["request_id"],
+                "object": name,
+                "seq": corrected_seq,
+                "inserted_keys": 0,
+                "updated_keys": 1,
+                "deleted_keys": 1,
+                "image_count": 3,
+                "cursor": f"{name}@{corrected_seq}",
+            }
+        ],
+        "activation crosses the cancelled sequence",
+    )
+    applied = status(dbt, correction, "Activated", corrected_seq, 2, 1)
+    activation_times = {**activation_times, corrected_seq: applied["activated_at"]}
+    verify_state(dbt, definition, [*images, *changes], activated_at=activation_times)
+    read_export(initial, frozen=True)
+    read_export(initial, after_seq=1, through_seq=previous)
+    read_export(
+        export_rows(definition, changes, activation_times, corrected_seq),
+        after_seq=previous,
+    )
+    read_export(
+        export_rows(definition, [], activation_times, corrected_seq),
+        after_seq=corrected_seq,
+    )
+    equal_json(
+        dbt.operation("mpzf_delta", {"name": name, "after": f"{name}@{previous}"}),
+        [*changes, footer(name, corrected_seq)],
+        "live CLI sees the newer activation",
+    )
+    for bounds in (
+        {"after_seq": corrected_seq + 1},
+        {"through_seq": corrected_seq + 1},
+        {"after_seq": corrected_seq, "through_seq": previous},
+        {"after_seq": "order_lines@0"},
+        {"after_seq": True},
+    ):
+        dbt.operation(
+            "native_read_export",
+            {"name": name, "columns": definition["columns"], **bounds},
+            expected_error="cursor",
+        )
+    empty = {"name": name, "request_id": "empty-export-delivery"}
+    dbt.operation("mpzf_begin_load", empty)
+    dbt.operation(
+        "mpzf_finish_load", {**empty, "expected_parts": 0, "expected_rows": 0}
+    )
+    dbt.operation("mpzf_activate", empty)
+    read_export(
+        export_rows(definition, [], activation_times, corrected_seq + 1),
+        after_seq=corrected_seq,
+    )
+
+
 def verify_activation_rollback(dbt, definition, args, pending, activated_at):
     # The unique index accepts the current rows and rejects the correction's
     # replacement row after activation writes its before/after images.
@@ -1207,10 +1666,10 @@ def verify_generated_upgrade(dbt, name):
     )
 
 
-def local_profile(project):
+def local_profile(project, *, schema="main"):
     project.joinpath("profiles.yml").write_text(
         "mpzf_native_local:\n  target: test\n  outputs:\n    test:\n"
-        "      type: duckdb\n      threads: 1\n      schema: main\n"
+        f"      type: duckdb\n      threads: 1\n      schema: {schema}\n"
         f"      path: {json.dumps(str(project / 'acceptance.duckdb'))}\n",
         encoding="utf-8",
     )
@@ -1255,7 +1714,6 @@ def main():
             print(f"Testing dbt with {warehouse['adapter']}", flush=True)
             final_states = [run_object(dbt, warehouse, name) for name in OBJECTS]
             dbt.build()
-            dbt.operation("native_drop_stage", {"identifier": STAGE})
             for definition, expected_delta, activated_at in final_states:
                 name = definition["name"]
                 verify_state(
@@ -1267,6 +1725,14 @@ def main():
                     f"{name} ordered history and checkpoint after all requests",
                 )
             print("Cross-object isolation verified", flush=True)
+            verify_lifecycle_features(
+                dbt, warehouse, final_states[OBJECTS.index("line_notes")]
+            )
+            dbt.operation("native_drop_stage", {"identifier": STAGE})
+            print(
+                "Destination, cancellation and bounded export acceptance verified",
+                flush=True,
+            )
     if args.connection is None:
         for version in ("v1", "v02"):
             verify_local_upgrade(executable, version)

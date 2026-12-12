@@ -28,6 +28,34 @@
   {{ mpzf.mpzf_bounded_delta_sql(name, after_seq, through_seq, true) }}
 {%- endmacro %}
 
+{% macro mpzf_export_delta_sql(name, after_seq=0, through_seq=none) -%}
+  {% if after_seq is boolean or through_seq is boolean %}
+    {{ mpzf.mpzf_error('invalid cursor') }}
+  {% endif %}
+  {% set checkpoint = none %}
+  {% if execute %}
+    {% do mpzf.mpzf_require_target_schema() %}
+    {% set object_row = mpzf.mpzf_require_ready(name) %}
+    {% set checkpoint = object_row[4] | int %}
+  {% endif %}
+  {% set bounds = mpzf.mpzf_delta_bounds(name, after_seq, through_seq, checkpoint) %}
+  {# Parsing has no committed checkpoint. Use an empty interval if no upper bound was supplied. #}
+  {% set upper = bounds[1] if bounds[1] is not none else bounds[0] %}
+  with mpzf_changes as (
+    {{ mpzf.mpzf_bounded_delta_sql(name, bounds[0], upper, true) }}
+  ), mpzf_export as (
+    select 'change' as "_mpzf_record_type", cast(null as varchar) as "_mpzf_cursor", c.*
+    from mpzf_changes c
+    union all
+    select 'checkpoint', {{ mpzf.mpzf_literal(name ~ '@' ~ upper) }}, c.*
+    from (select 1) footer
+    left join mpzf_changes c on false
+  )
+  select * from mpzf_export
+  order by case when "_mpzf_record_type" = 'change' then 0 else 1 end,
+    "_mpzf_seq", "_mpzf_row", "_mpzf_part"
+{%- endmacro %}
+
 {% macro mpzf_bounded_delta_sql(name, after_seq, through_seq, include_activation_time=false) -%}
   {% do mpzf.mpzf_identifier(name, 'object name') %}
   {% set bounds = mpzf.mpzf_delta_bounds(name, after_seq, through_seq, none) %}

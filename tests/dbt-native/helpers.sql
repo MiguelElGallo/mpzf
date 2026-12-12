@@ -135,6 +135,35 @@
   order by "_mpzf_seq", "_mpzf_row", "_mpzf_part"
 {%- endmacro %}
 
+{% macro native_read_export(name, columns, after_seq=0, through_seq=none, frozen=false) %}
+  {% set query %}
+    select "_mpzf_record_type", "_mpzf_cursor", "_mpzf_seq", "_mpzf_row", "_mpzf_part",
+      "_mpzf_image", {{ native_utc('"_mpzf_activated_at"') }}
+      {% for col in columns %}
+        , {% set identifier = native_quote(col.name) %}
+        {% if col.type == 'int64' or col.type.startswith('decimal(') %}cast({{ identifier }} as varchar)
+        {% else %}{{ identifier }}{% endif %}
+      {% endfor %}
+    {% if frozen %}
+      from {{ ref(name ~ '__export_consumer') }}
+    {% else %}
+      from ({{ mpzf.mpzf_export_delta_sql(name, after_seq, through_seq) }}) export_rows
+    {% endif %}
+    order by case when "_mpzf_record_type" = 'change' then 0 else 1 end,
+      "_mpzf_seq", "_mpzf_row", "_mpzf_part"
+  {% endset %}
+  {% do native_emit(native_result_rows(query, columns, 7)) %}
+{% endmacro %}
+
+{% macro native_request_parts(name, request_id) %}
+  {% set query %}
+    select part, sha256, input_rows, first_row from {{ native_relation('_mpzf_request_parts') }}
+    where object_name = {{ native_literal(name) }} and request_id = {{ native_literal(request_id) }}
+    order by part
+  {% endset %}
+  {% do native_emit(native_result_rows(query, [], 4)) %}
+{% endmacro %}
+
 {% macro native_read(name, columns, primary_key, generated=false) %}
   {% set relations = {} %}
   {% for kind in ['active', 'change_log', 'inbound'] %}
@@ -193,6 +222,19 @@
   {% endif %}
   {% do run_query(query) %}
   {% do native_emit({'fault_enabled': enabled}) %}
+{% endmacro %}
+
+{% macro native_cancel_fault(enabled) %}
+  {% set index = 'native_acceptance_cancel_failure' %}
+  {% if enabled %}
+    {% set query %}
+      create unique index {{ index }} on {{ native_relation('_mpzf_requests') }}
+      (object_name, (case when state = 'Cancelled' then 1 else seq end))
+    {% endset %}
+  {% else %}
+    {% set query %}drop index {{ native_relation(index) }}{% endset %}
+  {% endif %}
+  {% do run_query(query) %}
 {% endmacro %}
 
 {% macro native_primary_key() %}

@@ -33,3 +33,11 @@ The local run seeds separate DuckDB databases with the 0.1 and 0.2 table definit
 After upgrading from 0.1, unknown historical timestamps stay null and the queued request activates with the expected images. After upgrading from 0.2, a queued one-step load recovers its recorded load timestamp and an older multipart load keeps null receive times. The runner resumes an open legacy multipart load, verifies that the new package carries its own receive time through replay and finish, and activates the combined rows into the expected change images. An active row whose latest effective change has an unknown activation time stays null even if the preceding change has a known time.
 
 The generator checks install a consumer macro also named `generate_adso` and verify that the writer calls the MPZF macro. They also check that regeneration preserves an edited bundle and recovers an interrupted upgrade while a downstream model references the change-log view.
+
+## 1.1 lifecycle cases
+
+After comparing both ADSOs with the reference fixtures, the suite opens a partial delivery at `line_notes` sequence 5 and queues a sealed correction at sequence 6. With both pending, a full refresh with a model aliased to `LINE_NOTES__ACTIVE` must fail through the configured startup hook.
+
+The test then cancels sequence 5 and verifies that the accepted package digests and cancellation time survive retries. Sequence 6 updates one key and deletes another. A saved export view stays at `line_notes@4` while the live view picks up three new images. A final empty delivery at sequence 7 returns only the new checkpoint when read from `line_notes@6`. The suite compares SQL column types and rejects invalid cursors, including a cancelled sequence above the current checkpoint.
+
+The local DuckDB run checks unselected seed and snapshot aliases, allows a valid destination in another schema and rejects provisioning and exporting with `MAIN` when the catalog contains `main`. It distinguishes the literal four characters `\x00` from a NUL byte in both request IDs and cancellation reasons. A forced constraint failure after inbound deletion checks that cancellation rolls back the rows, request and package receipts together.

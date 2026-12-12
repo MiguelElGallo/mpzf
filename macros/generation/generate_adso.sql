@@ -20,9 +20,7 @@
   {% if execute %}
     {# Reserve the managed identifier forms across schemas. A custom schema can
        be the package's physical schema for another profile or invocation. #}
-    {% set identifier = destination.identifier | lower %}
-    {% if identifier in ['_mpzf_guard', '_mpzf_objects', '_mpzf_requests', '_mpzf_request_parts']
-       or modules.re.fullmatch('[a-z][a-z0-9_]{0,62}__(inbound|active|change_log)', identifier) %}
+    {% if mpzf.mpzf_reserved_relation_name(destination.identifier) %}
       {{ mpzf.mpzf_error('generated ADSO view ' ~ destination
          ~ ' resolves to a reserved physical relation name; change the model alias') }}
     {% endif %}
