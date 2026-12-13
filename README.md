@@ -130,3 +130,9 @@ The generator updates the change-log SQL in an untouched older bundle. For custo
 ## Reference and contributing
 
 The [design and adapter plan](docs/adso-dbt-design.md) maps the five SAP sources to the implemented behavior. The [acceptance suite](tests/acceptance/README.md) includes reusable fixtures and expected results. See [Contributing](CONTRIBUTING.md) to reproduce an issue or test a change. MPZF uses the [MIT license](LICENSE).
+
+## Independence and trademark notice
+
+MPZF is an independent open-source project inspired by data warehousing concepts implemented in SAP software. MPZF has no affiliation with, sponsorship from or endorsement by SAP SE.
+
+SAP is a trademark or registered trademark of SAP SE or its affiliates in Germany and other countries.

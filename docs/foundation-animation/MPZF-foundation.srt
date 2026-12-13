@@ -1,0 +1,83 @@
+1
+00:00:00,350 --> 00:00:03,334
+How does an order get
+from a delivery to a report?
+
+2
+00:00:04,250 --> 00:00:05,847
+Order A has two lines.
+
+3
+00:00:06,017 --> 00:00:08,112
+Both wait in the inbound table.
+
+4
+00:00:09,050 --> 00:00:12,551
+Activation publishes both lines
+to the active table.
+
+5
+00:00:12,591 --> 00:00:15,197
+The change log records each one as new.
+
+6
+00:00:15,450 --> 00:00:18,502
+A second delivery starts
+with the same two lines.
+
+7
+00:00:19,900 --> 00:00:23,667
+For line one, 115, then 125.
+
+8
+00:00:23,707 --> 00:00:25,913
+Line two is marked for deletion.
+
+9
+00:00:26,150 --> 00:00:28,120
+Reports read the active table.
+
+10
+00:00:28,290 --> 00:00:30,233
+Line one is still 100.
+
+11
+00:00:30,850 --> 00:00:34,955
+Once loading ends, the highest row number
+for each order line wins.
+
+12
+00:00:35,950 --> 00:00:41,005
+One transaction clears those inbound rows,
+updates Active, and writes the log.
+
+13
+00:00:41,350 --> 00:00:44,857
+Line one goes from 100 to 125.
+
+14
+00:00:45,250 --> 00:00:48,647
+For the deleted line,
+the log keeps the old amount, nine.
+
+15
+00:00:49,300 --> 00:00:51,897
+A consumer reads
+just these three changes.
+
+16
+00:00:51,947 --> 00:00:55,016
+After processing them,
+it saves the new checkpoint.
+
+17
+00:00:55,150 --> 00:00:56,727
+Inbound holds deliveries.
+
+18
+00:00:56,767 --> 00:00:58,226
+Active serves reports.
+
+19
+00:00:58,266 --> 00:00:59,828
+The log tracks changes.

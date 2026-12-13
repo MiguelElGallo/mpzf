@@ -128,3 +128,9 @@ The four specialists reviewed the generator and its dbt graph, the warehouse ope
 | Software engineering | Verified the file writer preserves edited files. Reproduced a failure when the caller configured dbt JSON logging, then verified generation with both JSON and default logging after the writer explicitly requested text output. Independently induced and checked a late DuckDB rollback. |
 
 The package's supported write adapters are DuckDB and Snowflake. The [adapter plan](adso-dbt-design.md) lists the transaction and type requirements for extending that support.
+
+## Independence and trademark notice
+
+MPZF is an independent open-source project inspired by data warehousing concepts implemented in SAP software. MPZF has no affiliation with, sponsorship from or endorsement by SAP SE.
+
+SAP is a trademark or registered trademark of SAP SE or its affiliates in Germany and other countries.

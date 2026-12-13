@@ -1,0 +1,462 @@
+{
+  "project": "MPZF",
+  "commit": "b6fda4c8d8478864c504a5a32fe087ca0bdadb7b",
+  "source": "examples/consumer",
+  "dbt": "2.0.17",
+  "duckdb": "v2.0.1",
+  "object": "order_lines",
+  "primary_key": [
+    "order_id",
+    "line_no"
+  ],
+  "queries": {
+    "requests": "select seq, request_id, state from _mpzf_requests where object_name='order_lines' order by seq",
+    "inbound": "select _mpzf_seq as seq, _mpzf_row as row_no, _mpzf_op as op, order_id, line_no, cast(amount as varchar) amount from order_lines__inbound_view order by 1,2",
+    "active": "select order_id, line_no, cast(amount as varchar) amount from order_lines__active_view order by 1,2",
+    "change_log": "select _mpzf_seq as seq, _mpzf_row as row_no, _mpzf_part as part, _mpzf_image as image, order_id, line_no, cast(amount as varchar) amount from order_lines__change_log_view order by 1,2,3"
+  },
+  "states": [
+    {
+      "step": "initial",
+      "requests": [],
+      "inbound": [],
+      "active": [],
+      "change_log": []
+    },
+    {
+      "step": "r1 loaded",
+      "requests": [
+        {
+          "seq": 1,
+          "request_id": "r1",
+          "state": "Loaded"
+        }
+      ],
+      "inbound": [
+        {
+          "seq": 1,
+          "row_no": 1,
+          "op": "upsert",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "100.00"
+        },
+        {
+          "seq": 1,
+          "row_no": 2,
+          "op": "upsert",
+          "order_id": "A",
+          "line_no": 2,
+          "amount": "9.00"
+        }
+      ],
+      "active": [],
+      "change_log": []
+    },
+    {
+      "step": "r1 activated",
+      "requests": [
+        {
+          "seq": 1,
+          "request_id": "r1",
+          "state": "Activated"
+        }
+      ],
+      "inbound": [],
+      "active": [
+        {
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "100.00"
+        },
+        {
+          "order_id": "A",
+          "line_no": 2,
+          "amount": "9.00"
+        }
+      ],
+      "change_log": [
+        {
+          "seq": 1,
+          "row_no": 1,
+          "part": 0,
+          "image": "new",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "100.00"
+        },
+        {
+          "seq": 1,
+          "row_no": 2,
+          "part": 0,
+          "image": "new",
+          "order_id": "A",
+          "line_no": 2,
+          "amount": "9.00"
+        }
+      ]
+    },
+    {
+      "step": "delivery_42 part 1",
+      "requests": [
+        {
+          "seq": 1,
+          "request_id": "r1",
+          "state": "Activated"
+        },
+        {
+          "seq": 2,
+          "request_id": "delivery_42",
+          "state": "Writing"
+        }
+      ],
+      "inbound": [
+        {
+          "seq": 2,
+          "row_no": 1,
+          "op": "upsert",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "100.00"
+        },
+        {
+          "seq": 2,
+          "row_no": 2,
+          "op": "upsert",
+          "order_id": "A",
+          "line_no": 2,
+          "amount": "9.00"
+        }
+      ],
+      "active": [
+        {
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "100.00"
+        },
+        {
+          "order_id": "A",
+          "line_no": 2,
+          "amount": "9.00"
+        }
+      ],
+      "change_log": [
+        {
+          "seq": 1,
+          "row_no": 1,
+          "part": 0,
+          "image": "new",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "100.00"
+        },
+        {
+          "seq": 1,
+          "row_no": 2,
+          "part": 0,
+          "image": "new",
+          "order_id": "A",
+          "line_no": 2,
+          "amount": "9.00"
+        }
+      ]
+    },
+    {
+      "step": "delivery_42 part 2",
+      "requests": [
+        {
+          "seq": 1,
+          "request_id": "r1",
+          "state": "Activated"
+        },
+        {
+          "seq": 2,
+          "request_id": "delivery_42",
+          "state": "Writing"
+        }
+      ],
+      "inbound": [
+        {
+          "seq": 2,
+          "row_no": 1,
+          "op": "upsert",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "100.00"
+        },
+        {
+          "seq": 2,
+          "row_no": 2,
+          "op": "upsert",
+          "order_id": "A",
+          "line_no": 2,
+          "amount": "9.00"
+        },
+        {
+          "seq": 2,
+          "row_no": 3,
+          "op": "upsert",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "115.00"
+        },
+        {
+          "seq": 2,
+          "row_no": 4,
+          "op": "upsert",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "125.00"
+        },
+        {
+          "seq": 2,
+          "row_no": 5,
+          "op": "delete",
+          "order_id": "A",
+          "line_no": 2,
+          "amount": null
+        }
+      ],
+      "active": [
+        {
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "100.00"
+        },
+        {
+          "order_id": "A",
+          "line_no": 2,
+          "amount": "9.00"
+        }
+      ],
+      "change_log": [
+        {
+          "seq": 1,
+          "row_no": 1,
+          "part": 0,
+          "image": "new",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "100.00"
+        },
+        {
+          "seq": 1,
+          "row_no": 2,
+          "part": 0,
+          "image": "new",
+          "order_id": "A",
+          "line_no": 2,
+          "amount": "9.00"
+        }
+      ]
+    },
+    {
+      "step": "delivery_42 loaded",
+      "requests": [
+        {
+          "seq": 1,
+          "request_id": "r1",
+          "state": "Activated"
+        },
+        {
+          "seq": 2,
+          "request_id": "delivery_42",
+          "state": "Loaded"
+        }
+      ],
+      "inbound": [
+        {
+          "seq": 2,
+          "row_no": 1,
+          "op": "upsert",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "100.00"
+        },
+        {
+          "seq": 2,
+          "row_no": 2,
+          "op": "upsert",
+          "order_id": "A",
+          "line_no": 2,
+          "amount": "9.00"
+        },
+        {
+          "seq": 2,
+          "row_no": 3,
+          "op": "upsert",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "115.00"
+        },
+        {
+          "seq": 2,
+          "row_no": 4,
+          "op": "upsert",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "125.00"
+        },
+        {
+          "seq": 2,
+          "row_no": 5,
+          "op": "delete",
+          "order_id": "A",
+          "line_no": 2,
+          "amount": null
+        }
+      ],
+      "active": [
+        {
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "100.00"
+        },
+        {
+          "order_id": "A",
+          "line_no": 2,
+          "amount": "9.00"
+        }
+      ],
+      "change_log": [
+        {
+          "seq": 1,
+          "row_no": 1,
+          "part": 0,
+          "image": "new",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "100.00"
+        },
+        {
+          "seq": 1,
+          "row_no": 2,
+          "part": 0,
+          "image": "new",
+          "order_id": "A",
+          "line_no": 2,
+          "amount": "9.00"
+        }
+      ]
+    },
+    {
+      "step": "delivery_42 activated",
+      "requests": [
+        {
+          "seq": 1,
+          "request_id": "r1",
+          "state": "Activated"
+        },
+        {
+          "seq": 2,
+          "request_id": "delivery_42",
+          "state": "Activated"
+        }
+      ],
+      "inbound": [],
+      "active": [
+        {
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "125.00"
+        }
+      ],
+      "change_log": [
+        {
+          "seq": 1,
+          "row_no": 1,
+          "part": 0,
+          "image": "new",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "100.00"
+        },
+        {
+          "seq": 1,
+          "row_no": 2,
+          "part": 0,
+          "image": "new",
+          "order_id": "A",
+          "line_no": 2,
+          "amount": "9.00"
+        },
+        {
+          "seq": 2,
+          "row_no": 4,
+          "part": 0,
+          "image": "before",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "100.00"
+        },
+        {
+          "seq": 2,
+          "row_no": 4,
+          "part": 1,
+          "image": "after",
+          "order_id": "A",
+          "line_no": 1,
+          "amount": "125.00"
+        },
+        {
+          "seq": 2,
+          "row_no": 5,
+          "part": 0,
+          "image": "delete",
+          "order_id": "A",
+          "line_no": 2,
+          "amount": "9.00"
+        }
+      ]
+    }
+  ],
+  "delta": {
+    "after": "order_lines@1",
+    "through": "order_lines@2",
+    "records": [
+      {
+        "data": {
+          "amount": "100.00",
+          "line_no": 1,
+          "order_id": "A"
+        },
+        "image": "before",
+        "object": "order_lines",
+        "part": 0,
+        "row": 4,
+        "seq": 2,
+        "type": "change"
+      },
+      {
+        "data": {
+          "amount": "125.00",
+          "line_no": 1,
+          "order_id": "A"
+        },
+        "image": "after",
+        "object": "order_lines",
+        "part": 1,
+        "row": 4,
+        "seq": 2,
+        "type": "change"
+      },
+      {
+        "data": {
+          "amount": "9.00",
+          "line_no": 2,
+          "order_id": "A"
+        },
+        "image": "delete",
+        "object": "order_lines",
+        "part": 0,
+        "row": 5,
+        "seq": 2,
+        "type": "change"
+      },
+      {
+        "cursor": "order_lines@2",
+        "type": "checkpoint"
+      }
+    ]
+  }
+}

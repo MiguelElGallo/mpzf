@@ -196,3 +196,9 @@ dbt v2's adapter catalog describes which targets dbt can connect to. The ADSO pa
 | Databricks (GA) | Qualify specific compute and Unity Catalog managed tables with catalog commits enabled for multi-table transactions. [Databricks transactions](https://docs.databricks.com/aws/en/transactions/) |
 | Apache Spark (CLI) and ClickHouse (Beta) | Spark requires a suitable catalog and table format. ClickHouse documents experimental multi-statement transactions with deployment restrictions. [ClickHouse transactions](https://clickhouse.com/docs/concepts/transactional) |
 | Exasol and Salesforce Data 360 (community-maintained) | Separate feasibility studies. Exasol's 36-digit decimal limit affects the supplied 38-digit fixture. Data 360 SQL's query surface restricts the DML this design uses. [Exasol data types](https://docs.exasol.com/db/latest/sql_references/data_types/datatypedetails.htm) · [Data 360 SQL INSERT](https://developer.salesforce.com/docs/data/data-cloud-query-guide/references/dc-sql-reference/insert.html) |
+
+## Independence and trademark notice
+
+MPZF is an independent open-source project inspired by data warehousing concepts implemented in SAP software. MPZF has no affiliation with, sponsorship from or endorsement by SAP SE.
+
+SAP is a trademark or registered trademark of SAP SE or its affiliates in Germany and other countries.
