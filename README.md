@@ -8,6 +8,10 @@ For example, a report shows an order line at **100.00** while corrections to **1
 
 **New in [1.1.0](https://github.com/MiguelElGallo/mpzf/releases/tag/v1.1.0)** · [Check destinations before a build](#check-destinations-before-a-build), [export a fixed interval with a checkpoint](docs/adso-dbt-design.md#export-a-fixed-interval-with-a-checkpoint) and [cancel an unfinished delivery](docs/adso-dbt-design.md#cancel-an-unfinished-delivery). Existing projects should follow the [upgrade steps](#upgrade-to-110) before using cancellation.
 
+<a href="https://youtu.be/8FKa6dzD8PI"><img src="https://i.ytimg.com/vi/8FKa6dzD8PI/maxresdefault.jpg" alt="Watch the DuckDB and dbt 2.0 data ingestion video on YouTube" width="480"></a>
+
+[▶ Watch on YouTube · Data ingestion with DuckDB and dbt 2.0](https://youtu.be/8FKa6dzD8PI)
+
 ## Generate your first ADSO
 
 From a checkout, use the dbt 2 CLI and Python 3.10+ on macOS or Linux. The example uses a local DuckDB file and the composite key `order_id, line_no`. [Set up the CLI](examples/consumer/README.md#set-up-duckdb)
