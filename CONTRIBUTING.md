@@ -19,9 +19,14 @@ For Snowflake changes, use an empty disposable schema and a local profile. The e
 
 ## Preview the tutorial
 
-The [published tutorial](https://miguelelgallo.github.io/mpzf/) includes only pages under `docs/tutorial/`. The [Tutorial workflow](.github/workflows/pages.yml) runs a strict Zensical build on pull requests and pushes to `main` that change `docs/tutorial/**`, `zensical.toml` or the workflow itself. Only `main` deploys to GitHub Pages. Keep generated files in the ignored `site/` directory.
+The [published tutorial](https://miguelelgallo.github.io/mpzf/) includes only pages under `docs/tutorial/`. The [Tutorial workflow](.github/workflows/pages.yml) runs a strict Zensical build in two ways.
 
-Changes confined to `README.md`, `CONTRIBUTING.md`, `docs/adso-verification.md`, `docs/reviews/` or other files outside those paths skip the tutorial build. For those files, check the Markdown preview and follow any changed links on GitHub. Zensical only checks the tutorial.
+- **Automatic builds** run on pull requests and pushes to `main` that change `docs/tutorial/**`, `zensical.toml` or `.github/workflows/pages.yml`. A pull request or push to `main` that changes only other files skips this automatic build.
+- **Manual builds** use `workflow_dispatch`. You can start one from [Actions → Tutorial → Run workflow](https://github.com/MiguelElGallo/mpzf/actions/workflows/pages.yml) even when none of those paths changed.
+
+Successful push and manual runs on `main` deploy to GitHub Pages. Pull requests only build the site. Keep generated files in the ignored `site/` directory.
+
+Zensical only checks the tutorial. For other Markdown files such as `README.md`, `CONTRIBUTING.md`, `docs/adso-verification.md` and files in `docs/reviews/`, check the Markdown preview and follow any changed links on GitHub.
 
 Run these commands from the repository root with Python 3.12 in a virtual environment.
 
