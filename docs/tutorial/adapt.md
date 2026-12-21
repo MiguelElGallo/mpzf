@@ -1,8 +1,8 @@
-# Adapt the framework to another source
+# Keep each reading from a sensor
 
-The first dataset tracks current state. Now suppose you need to keep **every observation** from a device. Your source is a table with an ingestion offset, device ID, event ID, reading and quality flag. It supplies neither an operation nor an MPZF row number.
+What happens if the same device sends two readings? If you use only the device ID as the key, the second reading replaces the first. You'll add an event number to the key so you can keep **both readings**.
 
-Use the same `mpzf-lab` project after [publishing the baseline](publish.md). You'll add a separate dataset named `readings`. Its schema and staging query change. The load, activation and checkpoint rules stay the same.
+Use the same `mpzf-lab` project after [publishing the first four records](publish.md). You'll add a separate dataset named `readings` and use the same commands to load and publish its rows.
 
 ## Register the new key and types
 
@@ -22,9 +22,9 @@ YAML
 fi
 ```
 
-## Map a source relation
+## Put the readings in order
 
-The `raw_events` query stands in for a frozen source table. Its offsets have gaps, and rows appear out of sequence. The model ranks them by a stable unique offset, assigns consecutive row numbers and maps every event to an upsert.
+The `raw_events` query supplies three sample readings. The first field, `source_offset`, gives each reading's position in the source. The positions are out of order and have gaps. The model sorts by that field to assign consecutive MPZF row numbers and treats each reading as an upsert.
 
 ```sh
 cat > models/stage_readings.sql <<'SQL'
@@ -60,7 +60,7 @@ These example measurements already have at most three decimal places. For real r
 
 ## Reuse the same operations
 
-Here the literal SQL file contains the entire fixed payload and mapping, so the lab hashes that file. When querying a real table, digest the immutable source batch including its order and operations. Hashing query text alone would miss changed source rows.
+The SQL file contains all three readings and the instructions for preparing them. Use the file to calculate the digest. For a real table, calculate the digest from the source data, including row order and operations. The query text can stay the same even when the data changes.
 
 ```sh
 dbt run-operation mpzf.mpzf_load --profiles-dir . \
@@ -79,7 +79,7 @@ dbt show --profiles-dir . --inline \
    from {{ ref('readings__active_view') }} group by device_id order by device_id"
 ```
 
-Expect **two observations for D1** and **one for D2**. A key of `device_id` alone would have lost one observation. A key of `event_id` alone would have merged two devices. The receipt is `readings@1`. Reusing the ID `baseline` is safe across datasets because each has its own queue and checkpoint.
+Expect **two observations for D1** and **one for D2**. A key of `device_id` alone would have lost one observation. A key of `event_id` alone would have merged two devices. The activation receipt includes the checkpoint `readings@1`. Reusing the ID `baseline` is safe across datasets because each has its own queue and checkpoint.
 
 You’ve now used the same operations for two different goals. The first dataset keeps one current value per record. The second keeps one observation per event.
 

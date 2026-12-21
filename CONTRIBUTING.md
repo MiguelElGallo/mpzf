@@ -19,7 +19,9 @@ For Snowflake changes, use an empty disposable schema and a local profile. The e
 
 ## Preview the tutorial
 
-The [published tutorial](https://miguelelgallo.github.io/mpzf/) builds from `docs/tutorial/` and `zensical.toml`. Pull requests that change the site run a strict build. GitHub Actions deploys the built site from `main`. Keep generated files in the ignored `site/` directory.
+The [published tutorial](https://miguelelgallo.github.io/mpzf/) includes only pages under `docs/tutorial/`. The [Tutorial workflow](.github/workflows/pages.yml) runs a strict Zensical build on pull requests and pushes to `main` that change `docs/tutorial/**`, `zensical.toml` or the workflow itself. Only `main` deploys to GitHub Pages. Keep generated files in the ignored `site/` directory.
+
+Changes confined to `README.md`, `CONTRIBUTING.md`, `docs/adso-verification.md`, `docs/reviews/` or other files outside those paths skip the tutorial build. For those files, check the Markdown preview and follow any changed links on GitHub. Zensical only checks the tutorial.
 
 Run these commands from the repository root with Python 3.12 in a virtual environment.
 
@@ -29,7 +31,13 @@ zensical build --clean --strict
 zensical serve
 ```
 
-Open the address printed by Zensical or open `site/index.html` directly for a static copy. Keep the release tag, inputs and displayed results in sync. From a fresh directory, follow the [lab](docs/tutorial/setup.md) against the pinned Git package. Check both expected failures, replay the uncertain package and the export, run the cancellation drill and verify the second dataset. Use a second database to test the restart instructions.
+Open the address printed by Zensical or open `site/index.html` directly for a static copy.
+
+## Review a tutorial change
+
+Read the opening page before looking at the code. Can you explain what you'll build, where the data goes and what a query returns while a file is missing? Introduce each term when the example first needs it. Make clear which tables and views the lab creates and which applications are only examples of how to use them.
+
+Then follow the [lab](docs/tutorial/setup.md) in a fresh directory against the pinned Git package. Compare the same query after each file, after finishing the load and after activation. Check both expected failures, retry the first file and the export, run the cancellation exercise and verify the second dataset. Use a second database to test the restart instructions. Keep the release tag, inputs and displayed results in sync.
 
 ## Report a problem or propose a change
 

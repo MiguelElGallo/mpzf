@@ -1,14 +1,16 @@
 # MPZF ADSOs for dbt
 
-MPZF brings SAP-inspired advanced DataStore Objects (ADSOs) to **dbt 2 on DuckDB and Snowflake**. Define a business key and columns once in `dbt_project.yml`. Generate the dbt models by name, load the data in one or more packages, then activate the complete delivery in one transaction.
+MPZF is a package for **dbt 2 on DuckDB and Snowflake**. It lets you load data in parts and publish all the changes together. If an update arrives in two files, you can load the first one while you wait for the second. Queries of the **active view** still return the last published records.
 
-Use the same loading process for current records, time-series observations or change feeds. You declare the key and fields, then map source data into ordered rows. MPZF keeps partial deliveries out of reports, records accepted packages for safe retries and publishes changes with a checkpoint for each dataset.
+The rows you want to publish together for one dataset form a **request**. Each file in this example is one part of that request. When you **activate** the request, MPZF applies the changes in one transaction. An analyst, a dbt model or an external application can query the active view to get the updated records.
+
+MPZF calls each managed dataset an **advanced DataStore Object (ADSO)**, a concept inspired by SAP. You define the columns and the key that identifies each record in `dbt_project.yml`. MPZF generates views for incoming rows, current records and change history.
 
 **[Read the MPZF tutorial](https://miguelelgallo.github.io/mpzf/)** · [Start the DuckDB lab](https://miguelelgallo.github.io/mpzf/setup.html) · [Recover a load](https://miguelelgallo.github.io/mpzf/recover.html) · [Reference](https://miguelelgallo.github.io/mpzf/reference.html)
 
 [DuckDB command reference](examples/consumer/README.md) · [Install in an existing project](#use-it-in-an-existing-dbt-project) · [Run on Snowflake](docs/snowflake.md) · [See the verified results](docs/adso-verification.md)
 
-**New in [1.1.0](https://github.com/MiguelElGallo/mpzf/releases/tag/v1.1.0)** · [Check destinations before a build](#check-destinations-before-a-build), [export a fixed interval with a checkpoint](docs/adso-dbt-design.md#export-a-fixed-interval-with-a-checkpoint) and [cancel an unfinished delivery](docs/adso-dbt-design.md#cancel-an-unfinished-delivery). Existing projects should follow the [upgrade steps](#upgrade-to-110) before using cancellation.
+**New in [1.1.0](https://github.com/MiguelElGallo/mpzf/releases/tag/v1.1.0)** · [Check destinations before a build](#check-destinations-before-a-build), [export a fixed interval with a checkpoint](docs/adso-dbt-design.md#export-a-fixed-interval-with-a-checkpoint) and [cancel an unfinished request](docs/adso-dbt-design.md#cancel-an-unfinished-delivery). Existing projects should follow the [upgrade steps](#upgrade-to-110) before using cancellation.
 
 <a href="https://youtu.be/8FKa6dzD8PI"><img src="https://i.ytimg.com/vi/8FKa6dzD8PI/maxresdefault.jpg" alt="Watch the DuckDB and dbt 2.0 data ingestion video on YouTube" width="480"></a>
 
@@ -114,13 +116,13 @@ The hook checks the resolved destinations of enabled models, seeds and snapshots
 
 ## Upgrade to 1.1.0
 
-1. Pause load and activation jobs that share the target schema. Upgrade all writers before using cancellation. Older clients may return a saved package receipt for a cancelled delivery.
+1. Pause load and activation jobs that share the target schema. Upgrade all writers before using cancellation. Older clients may return a saved package receipt for a cancelled request.
 2. Set the MPZF revision in each project's `packages.yml` to `v1.1.0` and run `dbt deps`. Use the existing target with the exact database and schema spelling from the catalog.
 3. Run `dbt run-operation mpzf.mpzf_check_destinations` in each project. Resolve any conflicts. To repeat the check on future builds, [enable the hook](#check-destinations-before-a-build).
 4. With the provisioning role, run `dbt run-operation mpzf.mpzf_create_registered --args '{name: inventory}'` for each registered ADSO, substituting its name. This adds nullable `cancelled_at` and `cancel_reason` columns to the shared request table. You can repeat provisioning after an interruption.
 5. If upgrading from 0.1 or 0.2, complete the [additional view upgrade](#from-01-or-02) below. Run your build and verify the reports and queued requests before resuming the writers.
 
-Existing generated models from 1.0.0 and 1.0.1 work without regeneration. Cancellation permanently removes the selected request's inbound rows and retires its ID. [When to cancel a delivery](docs/adso-dbt-design.md#cancel-an-unfinished-delivery)
+Existing generated models from 1.0.0 and 1.0.1 work without regeneration. Cancellation permanently removes the selected request's inbound rows and retires its ID. [When to cancel a request](docs/adso-dbt-design.md#cancel-an-unfinished-delivery)
 
 ### From 0.1 or 0.2
 

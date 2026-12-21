@@ -1,16 +1,17 @@
 # Diagnose and recover a load
 
-After a timeout, first identify the dataset, target database and **original request ID**. An interrupted client can leave a committed write behind. Starting over with a new ID can create a second delivery.
+If a load times out, the database might already have saved the rows. Find the dataset, target database and **original request ID** before you retry. Starting over with a new ID can load the same rows twice.
 
 ## Return to the same database
 
-If you still have the lab terminal open, skip this block. Otherwise start in the parent directory of `mpzf-lab`. Use the same filename as before.
+If you still have the lab terminal open, skip this block. Otherwise start in the parent directory of `mpzf-lab`. Set `lab_file` to the database you were using when the command timed out. If you followed [Start again](#start-again), change `lab.duckdb` to `second-lab.duckdb` before running the block. Both files can exist.
 
 ```sh
+lab_file=lab.duckdb
 cd mpzf-lab &&
 . .venv/bin/activate &&
-test -f "$PWD/lab.duckdb" &&
-export LAB_DB="$PWD/lab.duckdb" &&
+test -f "$PWD/$lab_file" &&
+export LAB_DB="$PWD/$lab_file" &&
 ls -l "$LAB_DB"
 ```
 
@@ -18,14 +19,16 @@ If the command fails or prints no file details, stop and locate the original dat
 
 ## Check the receipt
 
-These commands use the DuckDB lab profile. For a different target, confirm the database and schema first. Replace `records` and `refresh` in **each** command with the same dataset and request ID. The lab uses `baseline` for the first delivery, `refresh` for two parts and `reconfirm` for a later one-step delivery.
+MPZF saves a **receipt** for each request. It tells you how many rows MPZF accepted and which step the request reached.
+
+These commands use the DuckDB lab profile. For a different target, confirm the database and schema first. Replace `records` and `refresh` in **each** command with the same dataset and request ID. In the lab, `baseline` loads `base.csv`, `refresh` groups two files together and `reconfirm` loads `second.csv` again under a new ID.
 
 ```sh
 dbt run-operation mpzf.mpzf_request_status --profiles-dir . \
   --args '{name: records, request_id: refresh}'
 ```
 
-If the request exists, compare the saved counts and digests with the **original producer manifest** before deciding what to send or activate. The first query shows the one-step digest. For multipart requests that field is null. Use the second query for the individual parts.
+If the request exists, compare it with the original **manifest**, the source's list of expected files, counts and file fingerprints (digests). The first query shows the digest for a one-step load. For a request loaded in parts that field is null. Use the second query for the individual parts.
 
 ```sh
 dbt show --profiles-dir . --inline \
@@ -36,14 +39,14 @@ dbt show --profiles-dir . --limit 20 --inline \
    where object_name='records' and request_id='refresh' order by part"
 ```
 
-The second query previews up to 20 parts. Compare the **entire** ledger on larger deliveries. In the lab `refresh` has two parts starting at rows 1 and 3. Hash only the original files you have received. For example, with both parts present, compare these two results with the saved digests in part order.
+The second query previews up to 20 parts. For a larger request, increase the limit to check **every part**. In the lab `refresh` has two parts starting at rows 1 and 3. Run the lab's helper on the original files you have and compare each result with the digest saved for that part.
 
 ```sh
 if test -f first.csv; then python digest.py first.csv; fi
 if test -f second.csv; then python digest.py second.csv; fi
 ```
 
-**If the evidence conflicts, stop.** A ready request can still contain the wrong data. Do not finish or activate it. A sealed `Loaded` request cannot be cancelled. Pause publishers and reconcile it with the source owner. Do not edit the managed tables to skip it.
+**If the evidence conflicts, stop.** A request marked ready can still contain the wrong data. Do not finish or activate it. A `Loaded` request cannot be cancelled. Pause the jobs that publish changes and check the files with the source owner. Do not edit the managed tables to skip the request.
 
 ## Choose the next action
 
@@ -51,11 +54,11 @@ if test -f second.csv; then python digest.py second.csv; fi
 | --- | --- |
 | Unknown request | Check the target and ID. If no write committed, [restore the stage](#restore-the-stage) and repeat the original load or open the multipart request again. |
 | `Writing` with missing parts | [Restore the stage](#restore-the-stage). Replay an uncertain part with its original number and digest or send the next missing part. |
-| `Writing` with every part verified | [Finish the delivery](correct.md#seal-the-delivery) with the producer's original totals. |
+| `Writing` with every part verified | [Finish loading](correct.md#finish-loading-both-files) with the original totals from the source. |
 | `Loaded` and ready | Activate the verified request. After a failed activation, check its state again before retrying. |
 | `Loaded` and blocked | [Resolve the earlier request](#find-the-blocker) first. |
 | `Activated` | Keep its receipt. After `baseline` continue to [multipart loading](correct.md). After `refresh` continue to [export](changes.md). After `reconfirm` expect checkpoint `records@3`. |
-| `Cancelled` | The ID is retired. Give a replacement delivery a new ID. |
+| `Cancelled` | The ID is retired. Use a new ID for a replacement request. |
 
 If a cancellation times out, check the receipt again. A retry must use the exact same reason, including spaces and case. If finish committed first, the state is `Loaded` and cancellation is no longer available.
 
@@ -92,9 +95,9 @@ The oldest pending request goes first for this dataset. An empty result means no
 | --- | --- |
 | Digest conflict | Compare the original artifact, mapping and digest with the saved receipt. Never substitute an old digest for changed data. |
 | Wrong column, decimal scale or invalid operation | Repair the stage and inspect it again. A failed stage build may leave an older table present. |
-| Wrong values already published | Submit a corrective delivery under a new ID. Keep the original history. |
+| Wrong values already published | Load the corrected rows under a new request ID. Keep the original history. |
 | A late record overwrites a newer version | [Enforce the source ordering policy](contract.md#decide-which-version-wins) before accepting the next batch. |
-| Downstream write failed halfway | Reuse the same [bounded export](changes.md#read-the-same-changes-twice) and the last committed consumer position. |
+| A job stopped halfway through copying changes | [Read the same changes again](changes.md#read-the-same-changes-twice) using the last checkpoint the job saved and the same end checkpoint. |
 
 ## Start again
 
