@@ -1,0 +1,403 @@
+{
+  "states": [
+    {
+      "step": "baseline",
+      "seq": 1,
+      "request_id": "baseline",
+      "state": "Activated",
+      "checkpoint": "records@1",
+      "active": [
+        {
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 1,
+          "status": "ready"
+        },
+        {
+          "source_id": "east",
+          "record_id": "009",
+          "revision": 3,
+          "status": "review"
+        },
+        {
+          "source_id": "east",
+          "record_id": "012",
+          "revision": 8,
+          "status": "paused"
+        },
+        {
+          "source_id": "west",
+          "record_id": "007",
+          "revision": 1,
+          "status": "hold"
+        }
+      ],
+      "inbound": [],
+      "changes": []
+    },
+    {
+      "step": "part1",
+      "seq": 2,
+      "request_id": "refresh",
+      "state": "Writing",
+      "checkpoint": "records@1",
+      "active": [
+        {
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 1,
+          "status": "ready"
+        },
+        {
+          "source_id": "east",
+          "record_id": "009",
+          "revision": 3,
+          "status": "review"
+        },
+        {
+          "source_id": "east",
+          "record_id": "012",
+          "revision": 8,
+          "status": "paused"
+        },
+        {
+          "source_id": "west",
+          "record_id": "007",
+          "revision": 1,
+          "status": "hold"
+        }
+      ],
+      "inbound": [
+        {
+          "row": 1,
+          "op": "upsert",
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 2,
+          "status": "pending"
+        },
+        {
+          "row": 2,
+          "op": "upsert",
+          "source_id": "east",
+          "record_id": "009",
+          "revision": 3,
+          "status": "review"
+        }
+      ],
+      "changes": []
+    },
+    {
+      "step": "retry",
+      "seq": 2,
+      "request_id": "refresh",
+      "state": "Writing",
+      "checkpoint": "records@1",
+      "active": [
+        {
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 1,
+          "status": "ready"
+        },
+        {
+          "source_id": "east",
+          "record_id": "009",
+          "revision": 3,
+          "status": "review"
+        },
+        {
+          "source_id": "east",
+          "record_id": "012",
+          "revision": 8,
+          "status": "paused"
+        },
+        {
+          "source_id": "west",
+          "record_id": "007",
+          "revision": 1,
+          "status": "hold"
+        }
+      ],
+      "inbound": [
+        {
+          "row": 1,
+          "op": "upsert",
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 2,
+          "status": "pending"
+        },
+        {
+          "row": 2,
+          "op": "upsert",
+          "source_id": "east",
+          "record_id": "009",
+          "revision": 3,
+          "status": "review"
+        }
+      ],
+      "changes": []
+    },
+    {
+      "step": "early_finish",
+      "seq": 2,
+      "request_id": "refresh",
+      "state": "Writing",
+      "checkpoint": "records@1",
+      "active": [
+        {
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 1,
+          "status": "ready"
+        },
+        {
+          "source_id": "east",
+          "record_id": "009",
+          "revision": 3,
+          "status": "review"
+        },
+        {
+          "source_id": "east",
+          "record_id": "012",
+          "revision": 8,
+          "status": "paused"
+        },
+        {
+          "source_id": "west",
+          "record_id": "007",
+          "revision": 1,
+          "status": "hold"
+        }
+      ],
+      "inbound": [
+        {
+          "row": 1,
+          "op": "upsert",
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 2,
+          "status": "pending"
+        },
+        {
+          "row": 2,
+          "op": "upsert",
+          "source_id": "east",
+          "record_id": "009",
+          "revision": 3,
+          "status": "review"
+        }
+      ],
+      "changes": [],
+      "expected_error": "request parts or rows differ"
+    },
+    {
+      "step": "part2",
+      "seq": 2,
+      "request_id": "refresh",
+      "state": "Writing",
+      "checkpoint": "records@1",
+      "active": [
+        {
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 1,
+          "status": "ready"
+        },
+        {
+          "source_id": "east",
+          "record_id": "009",
+          "revision": 3,
+          "status": "review"
+        },
+        {
+          "source_id": "east",
+          "record_id": "012",
+          "revision": 8,
+          "status": "paused"
+        },
+        {
+          "source_id": "west",
+          "record_id": "007",
+          "revision": 1,
+          "status": "hold"
+        }
+      ],
+      "inbound": [
+        {
+          "row": 1,
+          "op": "upsert",
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 2,
+          "status": "pending"
+        },
+        {
+          "row": 2,
+          "op": "upsert",
+          "source_id": "east",
+          "record_id": "009",
+          "revision": 3,
+          "status": "review"
+        },
+        {
+          "row": 3,
+          "op": "upsert",
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 3,
+          "status": "closed"
+        },
+        {
+          "row": 4,
+          "op": "delete",
+          "source_id": "west",
+          "record_id": "007",
+          "revision": null,
+          "status": null
+        }
+      ],
+      "changes": []
+    },
+    {
+      "step": "loaded",
+      "seq": 2,
+      "request_id": "refresh",
+      "state": "Loaded",
+      "checkpoint": "records@1",
+      "active": [
+        {
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 1,
+          "status": "ready"
+        },
+        {
+          "source_id": "east",
+          "record_id": "009",
+          "revision": 3,
+          "status": "review"
+        },
+        {
+          "source_id": "east",
+          "record_id": "012",
+          "revision": 8,
+          "status": "paused"
+        },
+        {
+          "source_id": "west",
+          "record_id": "007",
+          "revision": 1,
+          "status": "hold"
+        }
+      ],
+      "inbound": [
+        {
+          "row": 1,
+          "op": "upsert",
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 2,
+          "status": "pending"
+        },
+        {
+          "row": 2,
+          "op": "upsert",
+          "source_id": "east",
+          "record_id": "009",
+          "revision": 3,
+          "status": "review"
+        },
+        {
+          "row": 3,
+          "op": "upsert",
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 3,
+          "status": "closed"
+        },
+        {
+          "row": 4,
+          "op": "delete",
+          "source_id": "west",
+          "record_id": "007",
+          "revision": null,
+          "status": null
+        }
+      ],
+      "changes": []
+    },
+    {
+      "step": "activated",
+      "seq": 2,
+      "request_id": "refresh",
+      "state": "Activated",
+      "checkpoint": "records@2",
+      "active": [
+        {
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 3,
+          "status": "closed"
+        },
+        {
+          "source_id": "east",
+          "record_id": "009",
+          "revision": 3,
+          "status": "review"
+        },
+        {
+          "source_id": "east",
+          "record_id": "012",
+          "revision": 8,
+          "status": "paused"
+        }
+      ],
+      "inbound": [],
+      "changes": [
+        {
+          "row": 3,
+          "image": "before",
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 1,
+          "status": "ready"
+        },
+        {
+          "row": 3,
+          "image": "after",
+          "source_id": "east",
+          "record_id": "007",
+          "revision": 3,
+          "status": "closed"
+        },
+        {
+          "row": 4,
+          "image": "delete",
+          "source_id": "west",
+          "record_id": "007",
+          "revision": 1,
+          "status": "hold"
+        }
+      ]
+    }
+  ],
+  "source": {
+    "dbt": "dbt 2.0.17",
+    "duckdb": "v2.0.1",
+    "mpzf": "v1.1.0",
+    "mpzf_revision": "403591dbca6d830240d995b06c74412633f06f3c",
+    "tutorial": [
+      "docs/tutorial/setup.md",
+      "docs/tutorial/publish.md",
+      "docs/tutorial/correct.md"
+    ]
+  },
+  "queries": {
+    "request": "select r.seq, r.request_id, r.state, 'records@' || o.checkpoint as checkpoint from main._mpzf_requests r join main._mpzf_objects o using (object_name) where r.object_name = 'records' order by r.seq desc limit 1",
+    "active": "select source_id, record_id, revision, status from main.records__active_view order by source_id, record_id",
+    "inbound": "select _mpzf_row as \"row\", _mpzf_op as op, source_id, record_id, revision, status from main.records__inbound_view order by _mpzf_row",
+    "changes": "select _mpzf_row as \"row\", _mpzf_image as image, source_id, record_id, revision, status from main.records__change_log_view where _mpzf_seq = 2 order by _mpzf_row, _mpzf_part"
+  }
+}

@@ -12,9 +12,12 @@ MPZF calls each managed dataset an **advanced DataStore Object (ADSO)**, a conce
 
 **New in [1.1.0](https://github.com/MiguelElGallo/mpzf/releases/tag/v1.1.0)** · [Check destinations before a build](#check-destinations-before-a-build), [export a fixed interval with a checkpoint](docs/adso-dbt-design.md#export-a-fixed-interval-with-a-checkpoint) and [cancel an unfinished request](docs/adso-dbt-design.md#cancel-an-unfinished-delivery). Existing projects should follow the [upgrade steps](#upgrade-to-110) before using cancellation.
 
-<a href="https://youtu.be/8FKa6dzD8PI"><img src="https://i.ytimg.com/vi/8FKa6dzD8PI/maxresdefault.jpg" alt="Watch the DuckDB and dbt 2.0 data ingestion video on YouTube" width="480"></a>
+## Watch the examples
 
-[▶ Watch on YouTube · Data ingestion with DuckDB and dbt 2.0](https://youtu.be/8FKa6dzD8PI)
+| [Two files. One update.](docs/tutorial-animation/MPZF-two-files.mp4?raw=true) | [Data ingestion with DuckDB and dbt 2.0](https://youtu.be/8FKa6dzD8PI) |
+| --- | --- |
+| [<img src="docs/tutorial-animation/poster.jpg" alt="Watch what happens to published records while the second file is late" width="420">](docs/tutorial-animation/MPZF-two-files.mp4?raw=true) | [<img src="https://i.ytimg.com/vi/8FKa6dzD8PI/maxresdefault.jpg" alt="Watch the DuckDB and dbt 2.0 data ingestion video on YouTube" width="420">](https://youtu.be/8FKa6dzD8PI) |
+| [Download the silent MP4](docs/tutorial-animation/MPZF-two-files.mp4?raw=true) · 72 seconds · [Follow the steps](docs/tutorial-animation/README.md) | [Watch on YouTube](https://youtu.be/8FKa6dzD8PI) |
 
 ## Generate your first ADSO
 
