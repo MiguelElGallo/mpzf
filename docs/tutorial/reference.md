@@ -1,12 +1,30 @@
 # MPZF reference
 
-A **request** is one delivery for one dataset. The producer can send it in numbered **parts**. A **receipt** records what the warehouse accepted. The dataset **checkpoint** identifies the latest published request sequence. A consumer saves its own position after processing changes.
+## Requests and published data
+
+| Term | Meaning | Example |
+| --- | --- | --- |
+| Request | Rows you want to publish together for one dataset. The request ID identifies the group within that dataset. | `refresh` for the `records` dataset |
+| Part | One numbered portion of a request loaded in several steps. | `first.csv` is part 1 of `refresh`. |
+| Receipt | Saved information about an operation, such as the number of rows MPZF accepted. | `"input_rows": 4` |
+| Activation | The transaction that publishes a request's changes. | Activating `refresh` updates one record and deletes another. |
+| Dataset checkpoint | The latest request sequence MPZF published for this dataset. | `records@2` |
+
+## Views
+
+MPZF creates these views for each dataset. Replace `records` with your dataset's name.
+
+| View | What a query returns |
+| --- | --- |
+| `records__inbound_view` | Rows loaded and still waiting for activation. |
+| `records__active_view` | One published row per current key. Use this in SQL, dbt models or external applications that need current records. |
+| `records__change_log_view` | Versions of records inserted, changed or removed by activation. |
 
 ## Staging columns
 
 Use names matching `[a-z][a-z0-9_]{0,62}` for datasets and business columns. Use the exact catalog spelling for the stage database, schema and relation.
 
-The stage must contain exactly the registered business columns plus the two technical columns below. The lab uses DuckDB. For Snowflake, see the [adapter setup](https://github.com/MiguelElGallo/mpzf/blob/v1.1.0/docs/snowflake.md).
+The **stage** is the table or view MPZF reads when it loads rows. It must contain exactly the registered business columns plus the two technical columns below. The lab uses DuckDB. For Snowflake, see the [adapter setup](https://github.com/MiguelElGallo/mpzf/blob/v1.1.0/docs/snowflake.md).
 
 | Field | Rule |
 | --- | --- |
@@ -22,9 +40,9 @@ The registry supports `text`, `int64`, `bool` and `decimal(p,s)`. In DuckDB use 
 | State | Meaning | Available action |
 | --- | --- | --- |
 | `Writing` | A multipart request is open. | Append the next part, replay a matching part, finish with verified totals or cancel a withdrawn request. |
-| `Loaded` | Input is sealed. | Activate when first in the queue. Cancellation is unavailable. |
+| `Loaded` | The request accepts no more parts. Its changes are still unpublished. | Activate when first in the queue. Cancellation is unavailable. |
 | `Activated` | The warehouse published the request. | Replay activation for its receipt. Correct data in a new request. |
-| `Cancelled` | The producer withdrew the delivery. Its queued rows are gone. | Replay cancellation with the exact original reason. The ID stays retired. |
+| `Cancelled` | MPZF discarded the request's queued rows and kept its receipt. | Replay cancellation with the exact original reason. The ID stays retired. |
 
 `mpzf_request_status` sets `ready_to_activate` to true only for the oldest pending request when its state is `Loaded`. This flag checks queue order. It says nothing about whether the correct source files arrived.
 
@@ -35,14 +53,15 @@ The registry supports `text`, `int64`, `bool` and `decimal(p,s)`. In DuckDB use 
 | `mpzf_load` | One complete stage, request ID and SHA-256 digest. Returns the accepted row count and sequence. |
 | `mpzf_begin_load` | Opens a multipart request with a stable ID. |
 | `mpzf_append_load` | Accepts a stage, consecutive part number starting at 1 and part digest. An empty part counts as a part. |
-| `mpzf_finish_load` | Checks `expected_parts` and `expected_rows` against accepted input. |
+| `mpzf_finish_load` | Checks `expected_parts` and `expected_rows` against accepted input. A successful finish moves the request to `Loaded`. |
+| `mpzf_request_status` | Looks up a request by dataset and request ID. Returns its state, counts and whether it can be activated. |
 | `mpzf_activate` | Publishes the eligible request and returns its counts and checkpoint. |
-| `mpzf_cancel_load` | Discards an open delivery with a nonblank reason. |
+| `mpzf_cancel_load` | Cancels a multipart request in `Writing`. Requires a nonblank reason. |
 | `mpzf_delta` | Reads changes after an exclusive lower bound through an inclusive upper bound and returns a final checkpoint. |
 
 ## Change records
 
-Process images in order of `_mpzf_seq`, `_mpzf_row` and `_mpzf_part`. The last field is the position within the change, independent of the incoming part number.
+An **image** is a version of a record saved in the change log. Process images in order of `_mpzf_seq`, `_mpzf_row` and `_mpzf_part`. The last field is the position within the change, independent of the incoming part number.
 
 | Image | Position | Value |
 | --- | ---: | --- |
@@ -55,7 +74,9 @@ The CLI emits decimal values as strings and 64-bit integers as JSON numbers. Use
 
 ## Consumer checkpoints
 
-A cursor such as `records@3` belongs to one dataset. Sequence zero is the starting position. A successful activation advances the checkpoint even when the change log receives no rows.
+A **consumer** is a job or application that processes changes. Its checkpoint records how far it has processed them. For example, MPZF might have published through `records@3` while a job has only applied changes through `records@1`.
+
+A cursor such as `records@3` belongs to one dataset. Sequence zero is the starting position. A successful activation advances the dataset checkpoint even when the change log receives no rows.
 
 - Store progress separately for each consumer, environment, database, schema and dataset.
 - Fix both bounds before processing. Require a successful export and the expected final checkpoint. Never infer progress from the largest image sequence.

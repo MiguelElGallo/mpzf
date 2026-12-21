@@ -1,7 +1,7 @@
 [project]
 site_url = "https://miguelelgallo.github.io/mpzf/"
 site_name = "MPZF · Reliable data loading"
-site_description = "Define a loading contract, validate batches, recover interrupted deliveries and publish changes with dbt and DuckDB."
+site_description = "Load data from two files, resume an interrupted load and query the published records with dbt and DuckDB."
 docs_dir = "docs/tutorial"
 site_dir = "site"
 use_directory_urls = false
@@ -12,7 +12,7 @@ nav = [
   { "DuckDB tutorial" = [
     { "1. Set up DuckDB" = "setup.md" },
     { "2. Validate and publish" = "publish.md" },
-    { "3. Resume a delivery" = "correct.md" },
+    { "3. Resume a two-file load" = "correct.md" },
     { "4. Read changes" = "changes.md" },
     { "5. Unblock the queue" = "queue.md" },
     { "6. Load sensor events" = "adapt.md" },

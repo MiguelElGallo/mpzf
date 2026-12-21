@@ -1,6 +1,8 @@
 # Unblock a queue in DuckDB
 
-Run this optional drill **after** the [zero-change delivery](changes.md#publish-a-delivery-with-zero-changes). Open a test request, then queue a later empty delivery whose producer confirms zero parts and zero rows.
+Run this optional exercise after [publishing request 3](changes.md#publish-a-request-that-changes-nothing). MPZF publishes requests in the order you open them. The requests waiting for their turn form a **queue** for that dataset.
+
+Start a request called `abandoned` and leave it open. Then start a second request called `later`. For this test you know the second request is empty, so finish it with zero parts and zero rows.
 
 ```sh
 dbt run-operation mpzf.mpzf_begin_load --profiles-dir . \
@@ -23,7 +25,7 @@ You should see `abandoned` followed by `later`. If your queue differs, stop and 
 
 ## Cancel only the abandoned request
 
-**Only cancel a delivery that the producer has stopped and withdrawn.** Cancellation permanently discards its queued rows and retains the audit receipt. Only a `Writing` multipart request can be cancelled. The following command targets the deliberately abandoned lab request.
+**Only cancel a request after the source has stopped sending parts and confirmed that it has withdrawn the request.** Cancellation permanently discards the queued rows and keeps the receipt. You can only cancel a multipart request in the `Writing` state. Here you deliberately left `abandoned` open.
 
 ```sh
 dbt run-operation mpzf.mpzf_cancel_load --profiles-dir . \
@@ -41,6 +43,6 @@ dbt run-operation mpzf.mpzf_delta --profiles-dir . \
   --args '{name: records, after: "records@3"}'
 ```
 
-The checkpoint jumps to **`records@5`** with no new images. Cancellation did not publish data. The confirmed empty delivery advanced the cursor past the cancelled sequence.
+The checkpoint jumps from `records@3` to **`records@5`** with no new images. Cancelling request 4 left the checkpoint at 3. Activating the empty request moved it to 5.
 
 [Next · Load sensor events](adapt.md)
