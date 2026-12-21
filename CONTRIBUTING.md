@@ -17,6 +17,20 @@ The run finishes with `Native dbt acceptance passed`. To check just the hand-aut
 
 For Snowflake changes, use an empty disposable schema and a local profile. The external runner keeps the managed objects for inspection. After checking the results, remove the disposable schema you created for that run. Use a fresh schema on the next run. [Snowflake setup](docs/snowflake.md) · [Test options and coverage](tests/acceptance/README.md)
 
+## Preview the tutorial
+
+The [published tutorial](https://miguelelgallo.github.io/mpzf/) builds from `docs/tutorial/` and `zensical.toml`. Pull requests that change the site run a strict build. GitHub Actions deploys the built site from `main`. Keep generated files in the ignored `site/` directory.
+
+Run these commands from the repository root with Python 3.12 in a virtual environment.
+
+```sh
+python -m pip install 'zensical==0.1.7'
+zensical build --clean --strict
+zensical serve
+```
+
+Open the address printed by Zensical or open `site/index.html` directly for a static copy. Keep the release tag, inputs and displayed results in sync. From a fresh directory, follow the [lab](docs/tutorial/setup.md) against the pinned Git package. Check both expected failures, replay the uncertain package and the export, run the cancellation drill and verify the second dataset. Use a second database to test the restart instructions.
+
 ## Report a problem or propose a change
 
 Include the dbt version, adapter, package revision and the smallest synthetic input that reproduces the behavior. Show the commands you ran, the result you expected and the result you observed. For ordering issues, include the full key, package numbers and `_mpzf_row` values. For delta issues, include the starting and ending checkpoints.

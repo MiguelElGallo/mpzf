@@ -2,9 +2,11 @@
 
 MPZF brings SAP-inspired advanced DataStore Objects (ADSOs) to **dbt 2 on DuckDB and Snowflake**. Define a business key and columns once in `dbt_project.yml`. Generate the dbt models by name, load the data in one or more packages, then activate the complete delivery in one transaction.
 
-For example, a report shows an order line at **100.00** while corrections to **115.00** and **125.00** arrive. Activation publishes **125.00** and records `before 100.00` and `after 125.00`. A downstream consumer can read just the changes since its last checkpoint.
+Use the same loading process for current records, time-series observations or change feeds. You declare the key and fields, then map source data into ordered rows. MPZF keeps partial deliveries out of reports, records accepted packages for safe retries and publishes changes with a checkpoint for each dataset.
 
-[Try the DuckDB walkthrough](examples/consumer/README.md) · [Install in an existing project](#use-it-in-an-existing-dbt-project) · [Run on Snowflake](docs/snowflake.md) · [See the verified results](docs/adso-verification.md)
+**[Read the MPZF tutorial](https://miguelelgallo.github.io/mpzf/)** · [Start the DuckDB lab](https://miguelelgallo.github.io/mpzf/setup.html) · [Recover a load](https://miguelelgallo.github.io/mpzf/recover.html) · [Reference](https://miguelelgallo.github.io/mpzf/reference.html)
+
+[DuckDB command reference](examples/consumer/README.md) · [Install in an existing project](#use-it-in-an-existing-dbt-project) · [Run on Snowflake](docs/snowflake.md) · [See the verified results](docs/adso-verification.md)
 
 **New in [1.1.0](https://github.com/MiguelElGallo/mpzf/releases/tag/v1.1.0)** · [Check destinations before a build](#check-destinations-before-a-build), [export a fixed interval with a checkpoint](docs/adso-dbt-design.md#export-a-fixed-interval-with-a-checkpoint) and [cancel an unfinished delivery](docs/adso-dbt-design.md#cancel-an-unfinished-delivery). Existing projects should follow the [upgrade steps](#upgrade-to-110) before using cancellation.
 
