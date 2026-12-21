@@ -1,5 +1,25 @@
 # ADSO verification
 
+## Tutorial review
+
+The [data loading tutorial](tutorial/index.md) was tested in a new dbt project with Python 3.12.13, dbt 2.0.17 and the public MPZF v1.1.0 Git package. The DuckDB lab used synthetic data. Snowflake was outside this tutorial run.
+
+| Exercise | Observed result |
+| --- | --- |
+| [Validate a batch](tutorial/publish.md) | A null key rejected the batch with zero inbound rows and zero receipts. The baseline queued four records while active stayed empty. Activation retained both sources' copies of ID `007`. |
+| [Resume a delivery](tutorial/correct.md) | Replaying the first part left two queued rows. An early finish failed. After the second part, one update and one delete produced three images. The unchanged and omitted records survived. |
+| [Read changes](tutorial/changes.md) | Both bounded reads returned the same three changes and `records@2`. A new delivery of unchanged data produced only `records@3`. |
+| [Unblock the queue](tutorial/queue.md) | Sequence 4 blocked 5. Cancelling 4 made the empty request ready. Its activation produced only `records@5`. Reopening the original database preserved the receipts. The workflow through sequence 5 also passed in a second database. |
+| [Adapt the schema](tutorial/adapt.md) | Offsets 101, 109 and 115 became ordinals 1, 2 and 3. A different key with decimal measurements and Boolean flags retained two events for D1 and one for D2 at `readings@1`. |
+
+Three independent reviewers checked the guide and rechecked the revisions. All three passed. The reports document the initial findings, changes and limits of the tests.
+
+- [Data engineering](reviews/data-engineering.md) covers numeric conversion, ordering, source positions and stale extracts.
+- [Readability and Diátaxis](reviews/readability.md) covers the six-step learning path, the separate recovery guide and the reference.
+- [Reliability](reviews/reliability.md) includes the before-and-after result of a conflicting load followed by an unintended activation.
+
+Zensical 0.1.7 built all ten pages in strict mode. All 44 rendered shell blocks matched their sources, internal links and anchors resolved, and Chromium displayed each page at 390 and 1280 pixels wide. The exercises ran in zsh and Bash on separate DuckDB 2.0.1 files. [Build instructions](../CONTRIBUTING.md#preview-the-tutorial)
+
 ## Version 1.1.0
 
 On December 11–12, 2026, the [acceptance suite](../tests/acceptance/README.md#11-lifecycle-cases) passed on DuckDB 2.0.1 with dbt 2.0.17 and 2.0.19 and on Snowflake with dbt 2.0.17. [Install 1.1.0](../README.md#use-it-in-an-existing-dbt-project) · [Upgrade an existing project](../README.md#upgrade-to-110)

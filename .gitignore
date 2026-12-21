@@ -14,3 +14,7 @@ profiles.yml
 !examples/consumer/profiles.yml
 *.duckdb
 *.duckdb.wal
+
+# Zensical build and cache
+/site/
+/.cache/
