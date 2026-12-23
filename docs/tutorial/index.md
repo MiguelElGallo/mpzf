@@ -1,47 +1,74 @@
-# Load data in parts and publish it all at once
+# Load in parts, publish atomically
 
-An update to a database table comes in two files. The first file has arrived, but the second is late. **Can you start loading the first file without changing the current records?**
+MPZF is a dbt package for DuckDB and Snowflake that puts a **publish step** between ingestion and your downstream models. Batches land in a queue. Readers keep getting the last published version until you activate the next one, in a single transaction.
 
-Yes. When you **load** rows, MPZF saves them in a separate table. When you **publish**, MPZF applies the changes to the current records. You decide when to publish.
+If you know write-audit-publish, this is that pattern with keyed upserts, deletes, retry receipts and an ordered change log.
 
-MPZF is a package for **dbt**, a tool that uses SQL to build tables and views. You can use MPZF with DuckDB or Snowflake.
+```mermaid
+flowchart LR
+  A[Files, pages or<br/>landing tables] --> B[Your dbt<br/>staging model]
+  B -->|load| C[Inbound<br/>queued rows]
+  C -->|activate| D[Active<br/>one row per key]
+  C -->|activate| E[Change log<br/>before and after images]
+  D --> F[Marts, BI,<br/>applications]
+  E --> G[History and<br/>incremental consumers]
+```
+
+## What it handles for you
+
+| Pipeline problem | What MPZF does |
+| --- | --- |
+| Part 2 of 2 is late | Part 1 waits in the queue. Active doesn't change until you activate the whole request. |
+| A task times out and the scheduler retries it | An accepted load returns its saved receipt. No rows are added twice. |
+| A batch arrives incomplete | `mpzf_finish_load` fails unless parts and rows match the totals from your source. |
+| One row in the batch is invalid | The whole load is rejected. No partial batch and no receipt. |
+| A key appears several times in one batch | The last row in the order you supply wins. |
+| The source sends deletes | An explicit `delete` removes the key and keeps its last values in the change log. |
+| A downstream job needs only what changed | It reads ordered images after its saved checkpoint, deletes included. |
+
+MPZF can't decide everything. You still own the key, the source order, the expected totals and the digest for each batch. [Design the loading contract](contract.md) before you connect a real feed.
+
+## When to use it
+
+| Your situation | Use |
+| --- | --- |
+| Each run reads one complete source, and rerunning the model is enough to recover | A dbt [incremental model](https://docs.getdbt.com/docs/build/incremental-models) |
+| You want the history of a mutable table, sampled each time you run | A dbt [snapshot](https://docs.getdbt.com/docs/build/snapshots) |
+| Several files or pages must become visible together, or consumers need every published change including deletes | **MPZF** |
+| Append-only events with no updates or deletes | A plain append table |
+| Continuous, low-latency streaming | A streaming tool. Each MPZF operation is a dbt command, so it fits batches and micro-batches. |
+
+Weigh the [write cost and limits](contract.md#know-the-costs-and-limits) too. MPZF keeps every changed version and allows one writer at a time in a schema.
 
 <a id="what-readers-see"></a>
 
-## Which data will my query return?
+## Which view do I query?
 
-A **view** is a saved SQL query you can use like a table. Choose the view that answers your question.
+You register a dataset once in `dbt_project.yml`. MPZF generates three dbt views for it, which you use with `ref()` like any other model.
 
-- To get the current records, query the **active view**.
-- To inspect rows waiting to be published, query the **inbound view**.
-- To see what changed when you published, query the **change log view**.
+| View | Grain | Use it for |
+| --- | --- | --- |
+| `records__active_view` | One row per key | Marts, BI and applications |
+| `records__inbound_view` | One row per queued input row | Audits before publishing |
+| `records__change_log_view` | One row per change image | History, incremental models and exports |
 
-Anyone with read access can use these views. An analyst can run SQL directly. A **dbt model** (a query saved in a dbt project) can use a view as its input. An application outside dbt can query the same view through a database connection.
+## See it with a late file
 
-## What happens while the second file is missing?
+The [tutorial](setup.md) publishes four records, then loads an update that arrives in two files. All the rows you publish together form a **request**, and each file is a **part** of it.
 
-In the [DuckDB tutorial](setup.md), you first publish four sample records. Then you load an update from two files.
+| Step | State | Queued rows | Active rows |
+| --- | --- | ---: | ---: |
+| Append `first.csv` | `Writing` | 2 | 4 |
+| Append `second.csv` | `Writing` | 4 | 4 |
+| Finish, with totals checked | `Loaded` | 4 | 4 |
+| Activate | `Activated` | 0 | 3 |
 
-A **request** groups the rows you want to publish together for one dataset. Each file here is one **part** of that request. You give both parts the same request ID.
+The four input rows produce one update and one delete. One row was superseded by a later row for the same key and another repeated the published values. MPZF calls the publish step **activation**.
 
-The source system tells you to expect two files with four rows in total. When you finish loading, MPZF checks the number of parts and rows against those totals. You still need to [check that the right files arrived](contract.md#decide-what-counts-as-complete).
+## Where to start
 
-| Step | Waiting rows | Published records |
-| --- | ---: | ---: |
-| Load the first file | 2 | 4 |
-| Load the second file | 4 | 4 |
-| Finish loading | 4 | 4 |
-| Publish the request | 0 | 3 |
-
-Why three records? Two rows update the same record, so only the last value takes effect. One row repeats an existing value. The fourth deletes a record.
-
-MPZF calls the publishing step **activation**. A query of the active view returns the original four records until activation completes. The next query returns the three that remain after the update.
-
-If another process copies the results into its own table, that copy stays unchanged until the process updates it. [See how queries and saved copies differ](contract.md#when-does-a-query-see-an-update).
-
-## What do you want to do?
-
-- [Try the DuckDB tutorial](setup.md). Compare the results of the same query before and after activation. Then [keep multiple readings from a sensor](adapt.md).
-- [Recover a load after a timeout](recover.md). Find out what MPZF saved before you retry.
-- [Look up a field or command](reference.md). Check the required inputs and possible results.
-- [Understand how loading works](contract.md). See why some rows replace earlier ones and others stay separate.
+- **Evaluate it.** Run the [DuckDB tutorial](setup.md) on your laptop. It needs no warehouse account.
+- **Add it to your project.** [Install MPZF](install.md) on DuckDB or Snowflake.
+- **Put it in production.** [Run a load from your scheduler](pipeline.md), [build incremental models from the changes](downstream.md) and [monitor the queue](monitor.md).
+- **Fix a failed run.** [Diagnose and recover a load](recover.md) before you retry with a new ID.
+- **Look something up.** The [reference](reference.md) lists arguments, types, states and errors.

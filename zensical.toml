@@ -1,15 +1,15 @@
 [project]
 site_url = "https://miguelelgallo.github.io/mpzf/"
-site_name = "MPZF · Reliable data loading"
-site_description = "Load data from two files, resume an interrupted load and query the published records with dbt and DuckDB."
+site_name = "MPZF · Staged, atomic loads for dbt"
+site_description = "Queue batches, audit them and publish keyed upserts and deletes in one transaction with dbt on DuckDB and Snowflake. Includes safe retries and an ordered change log."
 docs_dir = "docs/tutorial"
 site_dir = "site"
 use_directory_urls = false
 repo_url = "https://github.com/MiguelElGallo/mpzf"
 repo_name = "MiguelElGallo/mpzf"
 nav = [
-  { "Start here" = "index.md" },
-  { "DuckDB tutorial" = [
+  { "Overview" = "index.md" },
+  { "Tutorial" = [
     { "1. Set up DuckDB" = "setup.md" },
     { "2. Validate and publish" = "publish.md" },
     { "3. Resume a two-file load" = "correct.md" },
@@ -17,9 +17,15 @@ nav = [
     { "5. Unblock the queue" = "queue.md" },
     { "6. Load sensor events" = "adapt.md" },
   ] },
-  { "How to recover a load" = "recover.md" },
+  { "Guides" = [
+    { "Install in a dbt project" = "install.md" },
+    { "Run from a scheduler" = "pipeline.md" },
+    { "Build downstream models" = "downstream.md" },
+    { "Monitor loads" = "monitor.md" },
+    { "Recover a load" = "recover.md" },
+  ] },
+  { "Loading contract" = "contract.md" },
   { "Reference" = "reference.md" },
-  { "How loading works" = "contract.md" },
 ]
 
 [project.theme]

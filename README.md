@@ -6,7 +6,7 @@ The rows you want to publish together for one dataset form a **request**. Each f
 
 MPZF calls each managed dataset an **advanced DataStore Object (ADSO)**, a concept inspired by SAP. You define the columns and the key that identifies each record in `dbt_project.yml`. MPZF generates views for incoming rows, current records and change history.
 
-**[Read the MPZF tutorial](https://miguelelgallo.github.io/mpzf/)** · [Start the DuckDB lab](https://miguelelgallo.github.io/mpzf/setup.html) · [Recover a load](https://miguelelgallo.github.io/mpzf/recover.html) · [Reference](https://miguelelgallo.github.io/mpzf/reference.html)
+**[Read the MPZF documentation](https://miguelelgallo.github.io/mpzf/)** · [DuckDB tutorial](https://miguelelgallo.github.io/mpzf/setup.html) · [Install](https://miguelelgallo.github.io/mpzf/install.html) · [Run from a scheduler](https://miguelelgallo.github.io/mpzf/pipeline.html) · [Build downstream models](https://miguelelgallo.github.io/mpzf/downstream.html) · [Monitor](https://miguelelgallo.github.io/mpzf/monitor.html) · [Recover a load](https://miguelelgallo.github.io/mpzf/recover.html) · [Reference](https://miguelelgallo.github.io/mpzf/reference.html)
 
 [DuckDB command reference](examples/consumer/README.md) · [Install in an existing project](#use-it-in-an-existing-dbt-project) · [Run on Snowflake](docs/snowflake.md) · [See the verified results](docs/adso-verification.md)
 

@@ -1,32 +1,30 @@
-# How MPZF publishes changes
+# Design the loading contract
 
-When you load data, MPZF saves the incoming rows in a separate table. You can inspect those rows through the **inbound view**. Queries of the **active view** still return the records you last published.
+MPZF applies the keys, order and totals you give it. It can't tell whether they are right. Make these decisions for each feed before you load production data.
 
-You choose which rows to publish together for one dataset. MPZF calls that group a **request**. In the [two-file example](correct.md), both files belong to one request. Finishing the load closes it to new parts. Publishing it is a separate step called **activation**.
+| Decision | If you get it wrong |
+| --- | --- |
+| [Key](#choose-what-must-survive) | Distinct rows overwrite each other |
+| [Types and stage](#map-the-input-to-typed-rows) | Values are rounded or normalized before MPZF sees them |
+| [Row and batch order](#decide-which-version-wins) | Late data replaces newer data |
+| [Completeness](#decide-what-counts-as-complete) | A partial delivery is published as if it were whole |
+| [Deletes](#when-a-full-extract-can-delete-data) | Valid rows disappear, or removed rows stay |
 
-Activation updates the current records, writes their changes to the change log, clears the request's waiting rows and saves the new checkpoint. The **checkpoint** identifies the latest request MPZF published. These writes succeed or fail together in one database transaction.
+## What happens at activation
+
+Loading writes rows to the inbound table. **Activation** then does all of this in one database transaction.
+
+1. Pick the last row for each key in the request.
+2. Compare it with the active row. Identical rows are ignored.
+3. Write the `new`, `before`, `after` and `delete` images to the change log.
+4. Update the active table.
+5. Clear the request's inbound rows, save the receipt and advance the dataset's checkpoint.
+
+If any step fails, all of them roll back. The transaction covers **one dataset**. If two datasets must change together, such as order headers and lines, readers can briefly see one without the other. Build the joined model after both activations.
 
 ## When does a query see an update?
 
-An analyst running SQL, a dbt model and an external application can all query the same active view. What matters is whether they query that view now or use a copy made earlier.
-
-In the [DuckDB tutorial](publish.md#activate-the-baseline), two source systems each have a record numbered `007`. This query checks the one from `east`. A person or an application connected to the lab database can run it directly. The tutorial uses `dbt show` so you don't need a separate SQL client.
-
-```sql
-select status
-from main.records__active_view
-where source_id = 'east' and record_id = '007'
-```
-
-In a dbt model, use [`ref`](https://docs.getdbt.com/reference/dbt-jinja-functions/ref) to point to the same view. dbt resolves its database and schema for you.
-
-```sql
-select status
-from {{ ref('records__active_view') }}
-where source_id = 'east' and record_id = '007'
-```
-
-Consider two additional dbt models built with that query after the first four records are published. One creates a view. The other saves the result in a table. The two-file update changes the status of `east / 007` from `ready` to `closed`.
+A query of the active view sees an update as soon as activation commits. A downstream table sees it at its next build. Take two dbt models that select from the active view, one materialized as a view and one as a table. The [two-file update](correct.md) changes `east / 007` from `ready` to `closed`.
 
 | When you query | Active view | dbt view | dbt table |
 | --- | --- | --- | --- |
@@ -35,13 +33,13 @@ Consider two additional dbt models built with that query after the first four re
 | After activation | `closed` | `closed` | `ready` |
 | After rebuilding the dbt table | `closed` | `closed` | `closed` |
 
-The view runs its query when you read it. The table holds the rows from its last build. An application that saves query results also needs to refresh its copy. [How dbt builds views and tables](https://docs.getdbt.com/docs/build/materializations)
+Schedule downstream tables after `mpzf_activate`. The same applies to BI extracts and application caches.
 
 ## Choose what must survive
 
-Which columns identify one record? Together they form its **key**. The tutorial uses both `source_id` and `record_id`. Updating `east / 007` has no effect on `west / 007`. Only the separate delete in the second file removes `west / 007`.
+The key sets the grain of the active table. If a device sends three readings and the key is `device_id`, activation keeps one. If the key is `(device_id, event_id)`, it keeps all three.
 
-Suppose a device sends three readings. If the key is `device_id`, activation keeps one current reading. If the key is `(device_id, event_id)`, all three distinct observations can survive. If every revision matters, retain each source event under its own stable identity or keep the raw history alongside MPZF.
+The change log doesn't make up for a key that is too coarse. Rows superseded **within** a request never reach it. If you need every source revision, make the revision part of the key or keep the raw data.
 
 | Desired result | Possible key | Common mistake |
 | --- | --- | --- |
@@ -54,17 +52,18 @@ Use stable, non-null fields. Preserve leading zeroes in text identifiers. MPZF c
 
 ## Map the input to typed rows
 
-Your dbt project prepares a table or view called a **stage**. MPZF reads [the required fields and types](reference.md#staging-columns) from it. Validate the original values before converting them. A cast can round a fractional ID or revision into an apparently valid integer.
+The **stage** is a dbt model with [the required columns and types](reference.md#staging-columns). Validate the original values before converting them. A cast can round a fractional ID or revision into an apparently valid integer.
 
 For dates, nested JSON, arrays or binary files, choose a representation before loading. For example, extract typed fields from JSON, convert timestamps to UTC text with a consistent precision, or keep a file URI and version alongside its metadata. Preserve the source if later consumers need the original representation.
 
 ## Decide which version wins
 
-In the tutorial, the first file sets the status of `east / 007` to `pending`. The second sets it to `closed`. Why does the active view go straight from `ready` to `closed`?
+MPZF uses arrival order at both levels.
 
-MPZF numbers the rows across both files in the order you supply. For each key, the row with the highest `_mpzf_row` determines the result. Row 3 (`closed`) comes after row 1 (`pending`), so only `closed` gets published.
+- **Within a request**, the row with the highest `_mpzf_row` for a key wins. Row numbers continue across parts, so a later part beats an earlier one.
+- **Across requests**, the one you open later publishes later and overwrites.
 
-For an upsert, MPZF compares every non-key value in that row with the published record. A new `revision` with the same `status` still produces an update. Identical values produce no change. MPZF publishes requests in sequence for each dataset.
+MPZF never looks at your revision or timestamp columns to decide. It compares every non-key column to detect a change, so a new `revision` with the same `status` counts as an update. Leave out volatile columns such as an extract time, or every row becomes an update on every load.
 
 **Source time and arrival order can disagree.** If the published revision is 8 and revision 6 arrives tomorrow, a later activation can overwrite 8 with 6. To prevent that, implement a source policy before loading.
 
@@ -79,7 +78,7 @@ If the source sends patches, merge them with the correct prior version before st
 
 ## Decide what counts as complete
 
-The system sending the data needs to tell you what to expect. If you have only one of two files and use the counts from that file, MPZF has no way to detect the missing file.
+The totals must come from the source. If you count what arrived, a missing file goes unnoticed.
 
 | What the source sends | How to handle it |
 | --- | --- |
@@ -100,11 +99,28 @@ A complete extract taken at source position 100 cannot tell you whether a key cr
 3. Check all expected parts, counts and digests. Resolve rejected rows before deriving removals. A failed parse must never turn into a delete.
 4. Compare keys only within the verified scope. Publish explicit deletes for confirmed removals while writers remain paused, then resume newer changes in source order.
 
-## Adapt the lab to your own data
+## Know the costs and limits
 
-- **Define** a new name, ordered key and columns under `vars.mpzf_adsos`. Use lowercase names starting with a letter. For an incompatible key or type change, create a new dataset and validate the migration before pointing existing queries at it.
-- **Map** your source in place of `models/stage_batch.sql`. Add checks for missing fields, invalid casts, ranges, unexpected codes and duplicate source positions. Preserve rejected rows with a reason and reconcile counts before publishing.
-- **Publish** using the same operations with your dataset name and exact stage location. Serialize publishers for the same dataset and inspect receipts after uncertain writes.
-- **Verify** a retry, a late update, a missing part, a deletion and a request that changes nothing. Check published values, change history and the progress saved by any job that copies changes.
+| Property | What it means for you |
+| --- | --- |
+| Rows are copied | Each row is written to your stage, then inbound. If it changes a key, it's also written to active and the change log. |
+| Activation joins to the active table | MPZF adds no partition filter. On a very large table, measure activation with a realistic batch. |
+| One writer per schema | Loads and activations for all datasets in a schema share a lock. Use separate schemas for feeds that must run in parallel. |
+| One dbt command per operation | Every step pays dbt's startup time. Combine many tiny files into fewer parts. |
+| The change log only grows | There is no purge operation. [Plan storage](monitor.md#plan-storage). |
+| Definitions are fixed | Adding a column or changing a type means [a new dataset and a backfill](install.md#change-a-schema-later). |
+| No rollback of a published request | Publish a correction under a new ID. The change log has the previous values. |
+| Four data types | `text`, `int64`, `bool` and `decimal`. Store dates and timestamps as text in one consistent UTC format. |
 
-[Build the lab project](setup.md) · [See a second source mapping](adapt.md)
+## Test the contract before production
+
+Run these cases against a development schema with your own stage. After each one, check the active rows, the change log and the checkpoint.
+
+1. Retry a load that already succeeded.
+2. Leave out one part and try to finish.
+3. Send an older revision after a newer one.
+4. Delete a key, then send it again.
+5. Send the same delivery under a new ID.
+6. Send a row with a null key and one with a value that can't be cast.
+
+[Install MPZF in your project](install.md) · [Run a load from your scheduler](pipeline.md)

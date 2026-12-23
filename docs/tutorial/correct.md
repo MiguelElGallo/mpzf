@@ -1,24 +1,24 @@
 # Resume a two-file load
 
-Start with the [four records you published](publish.md#activate-the-baseline) at `records@1`. Record `007` from `east` currently has status `ready`. The next update changes that status twice, once in each file. You'll check which values reach the active view.
+Start from the [four published records](publish.md#activate-the-baseline) at `records@1`. The next delivery comes in two files, and both change `east / 007`. You'll replay a part, try to close the request early, and check what readers see at each point.
 
 ## Open the request
 
-The source system tells you which files to expect. This list is called a **manifest**.
+The source sends a **manifest** that lists the files to expect.
 
 | Part | File | Expected rows |
 | ---: | --- | ---: |
 | 1 | `first.csv` | 2 |
 | 2 | `second.csv` | 2 |
 
-You want to publish both files together. Open one request called `refresh`. Each file is a numbered **part** of this request. Keep the expected totals of **two parts and four rows** for the check below.
+Open one request, `refresh`, for the whole delivery. Each file becomes a numbered **part**. You'll need the totals, **two parts and four rows**, to close it.
 
 ```sh
 dbt run-operation mpzf.mpzf_begin_load --profiles-dir . \
   --args '{name: records, request_id: refresh}'
 ```
 
-Check for `"state": "Writing"`. That means the request is open and can accept rows. Create the first file. Notice the new status, `pending`.
+Check for `"state": "Writing"`, which means the request accepts parts. Create the first file, which sets the status to `pending`.
 
 ```sh
 cat > first.csv <<'CSV'
@@ -31,7 +31,7 @@ dbt run --profiles-dir . --select stage_batch --vars '{batch: first}'
 
 ## Retry the first file
 
-Send part 1. Imagine the connection drops before you find out whether MPZF accepted it. To simulate a retry, **run this block twice** with the same request ID, part number and digest.
+Suppose the connection drops after you send part 1, and you can't tell whether it committed. **Run this block twice** to simulate the retry. The ID, part number and digest stay the same.
 
 ```sh
 dbt run-operation mpzf.mpzf_append_load --profiles-dir . \
@@ -51,11 +51,11 @@ dbt show --profiles-dir . --inline \
    where source_id='east' and record_id='007'"
 ```
 
-Expect `Writing`, one part and two rows. The query returns `ready` and **2 queued**. The retry didn't add two more rows. The new status, `pending`, is still waiting in the inbound view.
+Expect `Writing`, one part and two rows. The query returns `ready` and **2 queued**, so the retry added nothing and readers still see the old status.
 
 ## Try to finish too soon
 
-Can you finish the request while the second file is missing? Use the totals from the manifest. Counting only what arrived would tell MPZF to expect just one file.
+Try to finish while the second file is missing. Always pass the totals from the manifest. If you count the parts that arrived, the check passes on incomplete data.
 
 **Expected failure.** Run this command alone. Look for `request parts or rows differ`.
 
@@ -66,7 +66,7 @@ dbt run-operation mpzf.mpzf_finish_load --profiles-dir . \
 
 ## Supply the missing part
 
-The request is still open. Create the second file. It changes the status of `east / 007` to `closed` and deletes `west / 007`. The delete row leaves the revision and status empty because only the key identifies the record to remove.
+The failed finish left the request open. Create the second file. It sets `east / 007` to `closed` and deletes `west / 007`. A delete carries only the key, and every other column must be null.
 
 ```sh
 cat > second.csv <<'CSV'
@@ -98,7 +98,7 @@ dbt show --profiles-dir . --inline \
 
 Each file starts at row 1. MPZF continues numbering from the end of the first file, so the second file's rows become 3 and 4. **The last row for each key wins.** MPZF uses `_mpzf_row` to decide which row comes last, even if a different row has a higher `revision`. [See how to handle late updates](contract.md#decide-which-version-wins).
 
-Run the status query from the first part again. Both versions are waiting in the inbound view. Has the published status changed?
+Check the published status again.
 
 ```sh
 dbt show --profiles-dir . --inline \
@@ -113,16 +113,16 @@ You should see `ready` and **4 queued**.
 
 ## Finish loading both files
 
-Check the four rows above before continuing. With larger files, [compare each accepted part with its manifest](recover.md#check-the-receipt). Matching counts alone can't tell you whether the right files arrived.
+This is the last point where you can reject the data. A `Writing` request can be cancelled, but a `Loaded` one can't. Check the four rows above first. In a pipeline, [run your tests here](pipeline.md#settle-three-rules-first) and [compare each part with the manifest](recover.md#check-the-receipt). Matching counts don't prove that the right files arrived.
 
 ```sh
 dbt run-operation mpzf.mpzf_finish_load --profiles-dir . \
   --args '{name: records, request_id: refresh, expected_parts: 2, expected_rows: 4}'
 ```
 
-Look for `"state": "Loaded"` and `"ready_to_activate": true`. The request is closed to new parts and can now be published. If another request is ahead of it, [check the queue](recover.md#find-the-blocker).
+Look for `"state": "Loaded"` and `"ready_to_activate": true`. If another request is ahead of it, [check the queue](recover.md#find-the-blocker).
 
-Check what `Loaded` means for a query of the active view.
+`Loaded` still isn't published.
 
 ```sh
 dbt show --profiles-dir . --inline \
@@ -131,7 +131,7 @@ dbt show --profiles-dir . --inline \
    where source_id='east' and record_id='007'"
 ```
 
-The result is still `ready` and **4 queued**. Finishing the load checked the totals. You still need to publish the changes.
+The result is still `ready` and **4 queued**.
 
 ## Publish and reconcile
 
@@ -146,7 +146,7 @@ dbt show --profiles-dir . --inline \
    where source_id='east' and record_id='007'"
 ```
 
-Now you should see **`closed` and 0 queued**. The active view went straight from `ready` to `closed`. It never returned `pending` for this record.
+Now you should see **`closed` and 0 queued**. No reader ever saw `pending`.
 
 Check the rest of the records.
 
@@ -162,7 +162,7 @@ dbt show --profiles-dir . --inline \
 | east | 009 | 3 | review |
 | east | 012 | 8 | paused |
 
-Four input rows caused one update and one deletion. The explicit `delete` removed `west / 007`. Neither file mentioned `east / 012`, so it stayed in the active view.
+Four input rows produced one update and one delete. Neither file mentioned `east / 012`, so it stayed. MPZF never infers a delete from a missing key.
 
 The activation receipt includes `"cursor": "records@2"` and `"image_count": 3`. Why did two changes produce three rows in the change log?
 

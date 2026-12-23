@@ -1,10 +1,10 @@
 # Read the changes between two checkpoints
 
-You [published the second request](correct.md#publish-and-reconcile). One record changed and another disappeared. How can you see what changed without comparing two copies of the entire dataset?
+You [published the second request](correct.md#publish-and-reconcile), which updated one record and deleted another. The change log gives you those changes directly, so a downstream job doesn't have to compare full copies of the dataset.
 
 ## Read the history in order
 
-Query the change log for the second request, `_mpzf_seq = 2`. Look for the original status of each record.
+Query the change log for the second request.
 
 ```sh
 dbt show --profiles-dir . --limit 10 --inline \
@@ -19,18 +19,20 @@ dbt show --profiles-dir . --limit 10 --inline \
 | 3 | 1 | after | east / 007 | closed |
 | 4 | 0 | delete | west / 007 | hold |
 
-The two changes produced three rows in the log. MPZF calls each stored version of a record an **image**.
+Each row in the log is an **image**, one version of a record.
 
-- The update has two images, `ready` before the update and `closed` after it. The intermediate value `pending` never appeared in the active view, so it has no image.
-- The deletion has one image. It preserves the removed record with its old status, `hold`.
+- The update has two images, `before` and `after`. The value `pending` was never published, so it has no image.
+- The delete has one image, which keeps the last published values.
+
+An insert would have one `new` image.
 
 Across requests, order by `_mpzf_seq`, `_mpzf_row`, then `_mpzf_part`. The last field is the image position within a row. It is independent of the part number used during loading.
 
 ## Read the same changes twice
 
-Suppose another application keeps a copy of the records. It last updated its copy at `records@1`. Ask MPZF for changes after that checkpoint, up to and including `records@2`.
+Suppose a consumer last applied `records@1`. Ask for the changes after that cursor, up to and including `records@2`.
 
-Run the command twice, as if the first run stopped before saving its progress. Use synthetic data because the command logs every business value.
+Run the command twice, as if the first run crashed before it saved its progress. This command writes business values to the dbt log, so don't use it with sensitive data.
 
 ```sh
 dbt run-operation mpzf.mpzf_delta --profiles-dir . --log-format text --log-level info \
@@ -39,13 +41,13 @@ dbt run-operation mpzf.mpzf_delta --profiles-dir . --log-format text --log-level
 
 Both runs should return the same four `MPZF_RESULT` lines. The first three contain the images you just saw. The last contains the checkpoint `records@2`.
 
-An application that reads these changes is a **consumer**. To update its copy, it can use `before` to check the previous value, apply `after` or `new` as an upsert and remove records marked `delete`. This exercise only reads the changes.
+A consumer applies `new` and `after` as upserts and `delete` as a delete. It can use `before` to check the previous value or to reverse an aggregate. For large volumes, use a dbt model instead of the log. [Choose a pattern](downstream.md).
 
 <a id="publish-a-delivery-with-zero-changes"></a>
 
 ## Publish a request that changes nothing
 
-What happens if you load the same file under a **new request ID**? Rebuild the stage with `second.csv`. Its upsert already matches the published row and its delete targets a key that is already absent.
+Load the same file under a **new request ID**, as a source does when it sends a delivery twice. Rebuild the stage with `second.csv`. Its upsert already matches the published row and its delete targets a key that is already absent.
 
 ```sh
 dbt run --profiles-dir . --select stage_batch --vars '{batch: second}'
@@ -66,7 +68,7 @@ dbt run-operation mpzf.mpzf_delta --profiles-dir . --log-format text --log-level
   --args '{name: records, after: "records@2"}'
 ```
 
-Activation produces **zero images**. The final command returns only **`records@3`**. The highest sequence in the change log is still 2. Only the returned checkpoint tells the application it has caught up through request 3.
+Activation produces **zero images**. The final command returns only **`records@3`**. The highest sequence in the change log is still 2, so only the returned checkpoint shows that the consumer is up to date.
 
 | Operation | Effect on progress |
 | --- | --- |
@@ -74,6 +76,6 @@ Activation produces **zero images**. The final command returns only **`records@3
 | Activate a new request with unchanged values | Advance the checkpoint. No new images. |
 | Cancel an unfinished request | Leave the checkpoint unchanged. A later activation can advance past the gap. |
 
-An application should [save its own checkpoint](reference.md#consumer-checkpoints) after it has processed all the changes, even when there were none.
+A consumer outside the warehouse should [save the returned checkpoint](reference.md#consumer-checkpoints) after it applies the changes, even when there were none.
 
 [Next · Unblock the queue](queue.md) · [Skip to sensor events](adapt.md)
