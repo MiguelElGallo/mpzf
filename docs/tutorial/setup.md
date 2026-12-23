@@ -1,6 +1,8 @@
 # Set up a dataset in DuckDB
 
-You'll create a local DuckDB database and use dbt to publish four sample records. Then you'll load two files and run the same query before and after you publish the changes. You'll create all the sample data here.
+Build a small keyed dataset in a local DuckDB file. Over six steps you'll reject a bad batch, retry a part, publish a two-file update, read the changes and clear a blocked queue. All the sample data is created as you go.
+
+To add MPZF to a project you already have, use the [installation guide](install.md).
 
 ## Create a working directory
 
@@ -39,9 +41,9 @@ Two systems, `east` and `west`, each assign their own record numbers. Look at th
 | east | 007 | 1 | ready |
 | west | 007 | 1 | hold |
 
-If you change the status of record `007`, which row should change? The record number alone can't tell you. You need the source system too. The columns that identify one record form its **primary key**.
+The record number alone isn't unique across sources, so the key is `(source_id, record_id)`. `revision` and `status` are attributes that can change. `text` keeps the leading zeroes in `007`.
 
-Create `dbt_project.yml` to define a dataset named `records`. Look for `primary_key` below. The revision and status can change without creating a different record. Using `text` for the record number keeps the zeroes in `007`.
+Create `dbt_project.yml` and register a dataset named `records`.
 
 ```sh
 cat > dbt_project.yml <<'YAML'
@@ -93,7 +95,7 @@ Look for `Installed mpzf`. If `lab.duckdb` already exists, stop and choose a new
 
 ## Create the tables and views
 
-The first command writes SQL files for dbt under `models/adsos/records/`. The second creates the tables where MPZF stores your data. The third creates three views. A **view** is a saved SQL query you can use like a table.
+The first command generates three dbt models under `models/adsos/records/`. The second provisions the physical tables. The third builds the models, which are views over those tables. Rebuilding them never touches the stored rows.
 
 ```sh
 python dbt_packages/mpzf/scripts/generate_adso.py records --profiles-dir . &&
@@ -102,17 +104,15 @@ dbt run-operation mpzf.mpzf_create_registered --profiles-dir . \
 dbt build --profiles-dir . --select tag:mpzf_adso_records
 ```
 
-Use a different view for each question.
-
-| Question | View |
+| View | Contents |
 | --- | --- |
-| Which rows have I loaded but not published yet? | `records__inbound_view` |
-| Which records are currently published? | `records__active_view` |
-| Which records changed when I published the data? | `records__change_log_view` |
+| `records__inbound_view` | Rows loaded and not yet published |
+| `records__active_view` | The published row for each key |
+| `records__change_log_view` | Every insert, update and delete that was published |
 
 ## Check the starting point
 
-Run a SQL query with `dbt show`. Here `ref('records__active_view')` tells dbt which view to query.
+Query MPZF's own catalog table along with the active view.
 
 ```sh
 dbt show --profiles-dir . --inline \
@@ -127,6 +127,6 @@ Expect **one row with three zeroes**.
 | ---: | ---: | ---: |
 | 0 | 0 | 0 |
 
-You haven't started a load, published an update or added any records to the active view. Checking all three matters because the active view can still be empty while rows are waiting to be published. If the result differs, [choose a fresh database](recover.md#start-again) before continuing.
+`last_load_seq` counts requests opened and `checkpoint` is the last one published. An empty active view alone doesn't prove the database is new, because rows could still be queued. If the result differs, [choose a fresh database](recover.md#start-again) before continuing.
 
 [Next · Validate input and publish the first version](publish.md)

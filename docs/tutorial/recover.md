@@ -1,8 +1,12 @@
 # Diagnose and recover a load
 
-If a load times out, the database might already have saved the rows. Find the dataset, target database and **original request ID** before you retry. Starting over with a new ID can load the same rows twice.
+After a timeout, the database may have committed the rows even though your task failed. **Keep the original request ID.** Retrying with the same ID and digest is safe. A new ID queues the same rows again.
+
+If you have an error message, [look it up first](#find-the-error-message). Otherwise check the receipt.
 
 ## Return to the same database
+
+In your own project, use the same dbt target as the failed run and skip to [the receipt](#check-the-receipt). The commands on this page use the lab's DuckDB profile.
 
 If you still have the lab terminal open, skip this block. Otherwise start in the parent directory of `mpzf-lab`. Set `lab_file` to the database you were using when the command timed out. If you followed [Start again](#start-again), change `lab.duckdb` to `second-lab.duckdb` before running the block. Both files can exist.
 
@@ -21,7 +25,7 @@ If the command fails or prints no file details, stop and locate the original dat
 
 MPZF saves a **receipt** for each request. It tells you how many rows MPZF accepted and which step the request reached.
 
-These commands use the DuckDB lab profile. For a different target, confirm the database and schema first. Replace `records` and `refresh` in **each** command with the same dataset and request ID. In the lab, `baseline` loads `base.csv`, `refresh` groups two files together and `reconfirm` loads `second.csv` again under a new ID.
+Replace `records` and `refresh` in **each** command with the same dataset and request ID. In the lab, `baseline` loads `base.csv`, `refresh` groups two files together and `reconfirm` loads `second.csv` again under a new ID.
 
 ```sh
 dbt run-operation mpzf.mpzf_request_status --profiles-dir . \
@@ -46,7 +50,7 @@ if test -f first.csv; then python digest.py first.csv; fi
 if test -f second.csv; then python digest.py second.csv; fi
 ```
 
-**If the evidence conflicts, stop.** A request marked ready can still contain the wrong data. Do not finish or activate it. A `Loaded` request cannot be cancelled. Pause the jobs that publish changes and check the files with the source owner. Do not edit the managed tables to skip the request.
+**If the evidence conflicts, stop.** `ready_to_activate` only checks the queue, not the data. Do not finish or activate the request. If it's still `Writing`, you can [cancel it](queue.md#cancel-only-the-abandoned-request). A `Loaded` request cannot be cancelled. Pause the jobs that publish changes and check the files with the source owner. Do not edit the managed tables to skip the request.
 
 ## Choose the next action
 
@@ -89,12 +93,35 @@ dbt show --profiles-dir . --limit 20 --inline \
 
 The oldest pending request goes first for this dataset. An empty result means nothing is waiting. A different dataset has its own queue.
 
+## Find the error message
+
+Messages that start with `MPZF_INPUT` mean the input or the order of operations is wrong. A retry fails again until you fix the cause. `MPZF_BACKEND` points to the target, its settings or the managed tables.
+
+| Message contains | Cause and fix |
+| --- | --- |
+| `request content differs` or `part content differs` | This ID or part was accepted with another digest. Find out which data is right. Send different data under a new ID. |
+| `after earlier pending request` | The named request is ahead in the queue. [Resolve it first](#find-the-blocker). |
+| `request input is still being written` | Finish the request before you activate it. |
+| `request parts or rows differ from expected totals` | A part is missing, or the totals are wrong. Compare with the manifest. |
+| `part must follow the preceding committed part` | Send the parts in order, starting at 1. |
+| `request input is already complete` | The request is closed. Send more data under a new ID. |
+| `request is cancelled` | The ID is retired. Use a new one. |
+| `only a Writing multipart request can be cancelled` | It is already `Loaded` or `Activated`, or `mpzf_load` created it. |
+| `invalid staged record type, operation or value` | Look for a null key, a null in a required column, a delete with values, or an `_mpzf_op` other than `upsert` or `delete`. |
+| `stage ordinals must be unique and contiguous from one` | `_mpzf_row` has gaps or duplicates, or doesn't start at 1. |
+| `missing staged column`, `unexpected staged column` or `must have type` | The stage doesn't match the registered columns. On Snowflake, also check for unquoted column names. |
+| `unknown object` | The dataset isn't provisioned in this target. Check the target, then run `mpzf_create_registered`. |
+| `incompatible definition` | The registered columns or key changed. [Create a new dataset](install.md#change-a-schema-later). |
+| `must be an existing schema with exact catalog spelling` | Create the schema, or fix the case in your profile. |
+| `QUOTED_IDENTIFIERS_IGNORE_CASE` | Set it to `FALSE` for new Snowflake sessions. |
+
 ## Other common failures
 
 | Symptom | Check before retrying |
 | --- | --- |
-| Digest conflict | Compare the original artifact, mapping and digest with the saved receipt. Never substitute an old digest for changed data. |
-| Wrong column, decimal scale or invalid operation | Repair the stage and inspect it again. A failed stage build may leave an older table present. |
+| Digest conflict | Compare the original file, staging model and digest with the saved receipt. Never send an old digest with changed data. |
+| The stage model failed to build | Fix it and build again before you load. An older table may still be there. |
+| An audit failed before finish | [Cancel the request](pipeline.md#when-the-audit-fails) and send corrected data under a new ID. |
 | Wrong values already published | Load the corrected rows under a new request ID. Keep the original history. |
 | A late record overwrites a newer version | [Enforce the source ordering policy](contract.md#decide-which-version-wins) before accepting the next batch. |
 | A job stopped halfway through copying changes | [Read the same changes again](changes.md#read-the-same-changes-twice) using the last checkpoint the job saved and the same end checkpoint. |

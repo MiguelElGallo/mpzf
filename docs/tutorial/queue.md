@@ -1,8 +1,8 @@
 # Unblock a queue in DuckDB
 
-Run this optional exercise after [publishing request 3](changes.md#publish-a-request-that-changes-nothing). MPZF publishes requests in the order you open them. The requests waiting for their turn form a **queue** for that dataset.
+Run this optional exercise after [publishing request 3](changes.md#publish-a-request-that-changes-nothing). MPZF publishes each dataset's requests in the order you open them. One request that never finishes blocks every request behind it.
 
-Start a request called `abandoned` and leave it open. Then start a second request called `later`. For this test you know the second request is empty, so finish it with zero parts and zero rows.
+Reproduce that. Open `abandoned` and leave it. Then open `later` and finish it as an empty request, with zero parts and zero rows.
 
 ```sh
 dbt run-operation mpzf.mpzf_begin_load --profiles-dir . \
@@ -44,5 +44,7 @@ dbt run-operation mpzf.mpzf_delta --profiles-dir . \
 ```
 
 The checkpoint jumps from `records@3` to **`records@5`** with no new images. Cancelling request 4 left the checkpoint at 3. Activating the empty request moved it to 5.
+
+In production, [alert on a stuck queue](monitor.md#find-a-blocked-queue) so you find it before the next batch is late.
 
 [Next · Load sensor events](adapt.md)

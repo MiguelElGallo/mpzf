@@ -1,6 +1,6 @@
 # Keep each reading from a sensor
 
-What happens if the same device sends two readings? If you use only the device ID as the key, the second reading replaces the first. You'll add an event number to the key so you can keep **both readings**.
+`records` keeps the latest state per entity. Event data needs a different grain. If the key is only `device_id`, each reading replaces the one before. Add the event number to the key and you keep **every reading**.
 
 Use the same `mpzf-lab` project after [publishing the first four records](publish.md). You'll add a separate dataset named `readings` and use the same commands to load and publish its rows.
 
@@ -81,7 +81,7 @@ dbt show --profiles-dir . --inline \
 
 Expect **two observations for D1** and **one for D2**. A key of `device_id` alone would have lost one observation. A key of `event_id` alone would have merged two devices. The activation receipt includes the checkpoint `readings@1`. Reusing the ID `baseline` is safe across datasets because each has its own queue and checkpoint.
 
-You’ve now used the same operations for two different goals. The first dataset keeps one current value per record. The second keeps one observation per event.
+The operations are the same for both datasets. The key decides whether you store state or events.
 
 ## Move to your own source
 
@@ -89,4 +89,4 @@ Replace `raw_events` with a stable batch from your landing table or a dbt model.
 
 Before publishing, reconcile the expected count, validate the ordering fields and handle conflicting rows for the same `(device_id, event_id)`. MPZF permits updates to an existing event key. If events must be immutable, reject conflicting revisions upstream.
 
-[Review the contract for your feed](contract.md) · [Check the recovery procedure](recover.md)
+You've finished the tutorial. Next, [run a load from your scheduler](pipeline.md) with the same lab files, or [install MPZF in your own project](install.md).

@@ -40,9 +40,9 @@ Open the address printed by Zensical or open `site/index.html` directly for a st
 
 ## Review a tutorial change
 
-Read the opening page before looking at the code. Can you explain what you'll build, where the data goes and what a query returns while a file is missing? Introduce each term when the example first needs it. Make clear which tables and views the lab creates and which applications are only examples of how to use them.
+Write for data engineers who already use dbt and SQL. Explain MPZF's behavior, its guarantees and what they must decide. Skip definitions of views, keys and models. Read the opening page before looking at the code. Can you tell when to use MPZF, where the data goes and what a query returns while a file is missing? Introduce each MPZF term when the example first needs it. Make clear which tables and views the lab creates and which applications are only examples of how to use them.
 
-Then follow the [lab](docs/tutorial/setup.md) in a fresh directory against the pinned Git package. Compare the same query after each file, after finishing the load and after activation. Check both expected failures, retry the first file and the export, run the cancellation exercise and verify the second dataset. Use a second database to test the restart instructions. Keep the release tag, inputs and displayed results in sync.
+Then follow the [lab](docs/tutorial/setup.md) in a fresh directory against the pinned Git package. Compare the same query after each file, after finishing the load and after activation. Check both expected failures, retry the first file and the export, run the cancellation exercise and verify the second dataset. Use a second database to test the restart instructions. Then follow the [scheduler](docs/tutorial/pipeline.md), [downstream](docs/tutorial/downstream.md) and [monitoring](docs/tutorial/monitor.md) guides in that order. They share one new database in the same lab project. Keep the release tag, inputs and displayed results in sync.
 
 ## Report a problem or propose a change
 

@@ -1,17 +1,15 @@
 # Load and publish your first four records
 
-Continue in `mpzf-lab` after [setup](setup.md). First you'll try to load a file with a missing record number. Then you'll load a valid file and see exactly when its rows appear in the active view.
+Continue in `mpzf-lab` after [setup](setup.md). First you'll load a file with a null key and confirm that MPZF rejects the whole batch. Then you'll load a valid file and publish it.
 
 ## Map the input once
 
-MPZF reads rows from a table or view called a **stage**. You'll use a dbt model, a SQL query saved in a file, to turn each CSV file into a staging table.
+MPZF loads from a **stage**, a table or view that you build with dbt. The stage returns the registered columns plus two technical ones.
 
-Alongside the four columns you defined in [setup](setup.md#choose-a-key), the model prepares two more.
+- `_mpzf_row` numbers the rows from 1 without gaps. It decides which row wins when a key repeats.
+- `_mpzf_op` is `upsert` or `delete`. An upsert replaces the **whole row**, so send every column.
 
-- `_mpzf_row` gives each row a position in the file, starting at 1.
-- `_mpzf_op` tells MPZF what to do when you publish. An `upsert` inserts a record or replaces the entire record with that key. A `delete` removes the record.
-
-Create the model below. It accepts only the lab's file names and builds a separate table for each file.
+This model accepts only the lab's file names and builds a separate table for each file. A retry can then never read another file's rows.
 
 ```sh
 cat > models/stage_batch.sql <<'SQL'
@@ -37,15 +35,15 @@ from read_csv('{{ batch }}.csv',
 SQL
 ```
 
-Reading text first preserves `007`. Empty fields become SQL nulls. The model checks row numbers and revisions for digits before converting them to integers because DuckDB can round `7.9` to `8`. Deletes leave the revision empty.
+The model reads everything as text and checks for digits before it casts, because DuckDB silently rounds `7.9` to `8`. Deletes leave the revision null.
 
-**Stop if the model fails to build.** A staging table from an earlier run may still be there.
+**Stop if the model fails to build.** The table from an earlier run may still be there, and loading it would send old rows.
 
 ## Identify the rows to publish together
 
-A **request** groups the rows you want to publish together for one dataset. In this step all the rows come from one file. You'll give each request a name, its `request_id`, so you can check what happened if a command times out.
+A **request** is the unit you publish, retry and audit. You choose its `request_id`. Reuse the same ID on every retry of the same data.
 
-How can MPZF tell if you're retrying the same file? You'll supply a **digest**, a fingerprint calculated from the file's contents. Create this helper to calculate it.
+You also supply a SHA-256 **digest** of the source file. MPZF uses it to tell a retry from different data sent under the same ID. Create a helper to calculate it.
 
 ```sh
 cat > digest.py <<'PY'
@@ -57,7 +55,7 @@ print(hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest())
 PY
 ```
 
-When MPZF accepts the rows, it saves a **receipt**, a record of what it accepted. On a retry it compares the digest you supply with the saved one. MPZF trusts that you used the right file. Keep the file, its order and the model unchanged between attempts.
+When MPZF accepts a load, it saves a **receipt** with the row count and digest. A retry with the same digest returns the receipt. A different digest fails. MPZF can't check that the digest matches the stage, so keep the file and the model unchanged between attempts.
 
 ## Reject a missing key
 
@@ -80,7 +78,7 @@ dbt run-operation mpzf.mpzf_load --profiles-dir . \
            stage_schema: main, stage_identifier: stage_broken}"
 ```
 
-Did MPZF keep the valid first row? Count the rows waiting in the inbound view and the receipts saved for `bad_input`.
+Check that the valid first row wasn't loaded either.
 
 ```sh
 dbt show --profiles-dir . --inline \
@@ -89,11 +87,11 @@ dbt show --profiles-dir . --inline \
            where object_name='records' and request_id='bad_input') as receipts"
 ```
 
-Both counts should be **0**. MPZF rejected both rows and saved no receipt. Keep `broken.csv` so you can inspect the problem later.
+Both counts should be **0**. A load is all or nothing, and a rejected one leaves no receipt. You can fix the file and reuse the ID.
 
 ## Load a complete file
 
-Create `base.csv` with all four records. This time both sources have a record number for every row.
+Create `base.csv` with four valid rows.
 
 ```sh
 cat > base.csv <<'CSV'
@@ -108,7 +106,7 @@ dbt show --profiles-dir . --inline \
   "select * from {{ ref('stage_batch') }} order by _mpzf_row"
 ```
 
-Check for **four rows**. The first two share an ID but have different sources. Since this file contains the entire request, load it in one step with `mpzf_load`. Call the request `baseline`.
+Check for **four rows**. This file is the entire request, so load it in one step with `mpzf_load`.
 
 ```sh
 dbt run-operation mpzf.mpzf_load --profiles-dir . \
@@ -119,13 +117,13 @@ dbt show --profiles-dir . --inline \
           (select count(*) from {{ ref('records__active_view') }}) as active_rows"
 ```
 
-Check the `baseline` receipt for `"seq": 1` and `"input_rows": 4`. This is the first accepted request for `records`. MPZF assigned it sequence number 1.
+Check the receipt for `"seq": 1` and `"input_rows": 4`. Each dataset numbers its own requests, and they publish in that order.
 
-The query should return **4 queued** and **0 active**. MPZF has saved the four rows in the database. A query of the active view still returns no records.
+The query should return **4 queued** and **0 active**. The rows are committed to the database, but readers can't see them yet.
 
 ## Activate the baseline
 
-**Activation** publishes the changes in a request. Continue only if the load succeeded and the receipt matches the expected request and row count. If a digest conflicts, [check the existing request](recover.md#check-the-receipt).
+**Activation** compares the request with the active rows and publishes the difference in one transaction. Continue only if the load succeeded and the receipt matches the expected request and row count. If a digest conflicts, [check the existing request](recover.md#check-the-receipt).
 
 ```sh
 dbt run-operation mpzf.mpzf_activate --profiles-dir . \
@@ -135,7 +133,7 @@ dbt show --profiles-dir . --inline \
    from {{ ref('records__active_view') }} order by source_id, record_id"
 ```
 
-The same active view now returns four records.
+The active view now returns four records.
 
 | source_id | record_id | revision | status |
 | --- | --- | ---: | --- |
@@ -144,8 +142,8 @@ The same active view now returns four records.
 | east | 012 | 8 | paused |
 | west | 007 | 1 | hold |
 
-Both records numbered `007` are present because the key includes the source. Watch the status of `007` from `east` in the next step. It starts as `ready`.
+The composite key kept both `007` records. The next step updates `east / 007`, which starts as `ready`.
 
-The activation result includes `"cursor": "records@1"`. This **checkpoint** tells you that MPZF has published request number 1 for the `records` dataset.
+The result includes `"cursor": "records@1"`. This is the dataset's **checkpoint**, the last request published. Downstream consumers use it to track their progress.
 
 [Next · Resume a two-file load](correct.md)
