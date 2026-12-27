@@ -14,10 +14,10 @@ MPZF calls each managed dataset an **advanced DataStore Object (ADSO)**, a conce
 
 ## Watch the examples
 
-| [Two files. One update.](docs/tutorial-animation/MPZF-two-files.mp4?raw=true) | [Data ingestion with DuckDB and dbt 2.0](https://youtu.be/8FKa6dzD8PI) |
-| --- | --- |
-| [<img src="docs/tutorial-animation/poster.jpg" alt="Watch what happens to published records while the second file is late" width="420">](docs/tutorial-animation/MPZF-two-files.mp4?raw=true) | [<img src="https://i.ytimg.com/vi/8FKa6dzD8PI/maxresdefault.jpg" alt="Watch the DuckDB and dbt 2.0 data ingestion video on YouTube" width="420">](https://youtu.be/8FKa6dzD8PI) |
-| [Download the silent MP4](docs/tutorial-animation/MPZF-two-files.mp4?raw=true) · 72 seconds · [Follow the steps](docs/tutorial-animation/README.md) | [Watch on YouTube](https://youtu.be/8FKa6dzD8PI) |
+| [Five questions for data engineers](docs/mpzf-five-questions/MPZF-five-questions.mp4?raw=true) | [Two files. One update.](docs/tutorial-animation/MPZF-two-files.mp4?raw=true) | [Data ingestion with DuckDB and dbt 2.0](https://youtu.be/8FKa6dzD8PI) |
+| --- | --- | --- |
+| [<img src="docs/mpzf-five-questions/poster.png" alt="Watch how MPZF checks a batch, publishes it, handles retries and tracks changes" width="280">](docs/mpzf-five-questions/MPZF-five-questions.mp4?raw=true) | [<img src="docs/tutorial-animation/poster.jpg" alt="Watch what happens to published records while the second file is late" width="280">](docs/tutorial-animation/MPZF-two-files.mp4?raw=true) | [<img src="https://i.ytimg.com/vi/8FKa6dzD8PI/maxresdefault.jpg" alt="Watch the DuckDB and dbt 2.0 data ingestion video on YouTube" width="280">](https://youtu.be/8FKa6dzD8PI) |
+| [Download the narrated MP4](docs/mpzf-five-questions/MPZF-five-questions.mp4?raw=true) · 52 seconds · [English captions](docs/mpzf-five-questions/MPZF-five-questions.en.vtt?raw=true) | [Download the silent MP4](docs/tutorial-animation/MPZF-two-files.mp4?raw=true) · 72 seconds · [Follow the steps](docs/tutorial-animation/README.md) | [Watch on YouTube](https://youtu.be/8FKa6dzD8PI) |
 
 ## Generate your first ADSO
 

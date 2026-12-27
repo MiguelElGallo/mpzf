@@ -1,0 +1,58 @@
+WEBVTT
+
+00:00:00.340 --> 00:00:02.170
+Your pipeline finished.
+
+00:00:02.760 --> 00:00:04.980
+Is the data ready to publish?
+
+00:00:05.960 --> 00:00:07.460
+Did everything arrive?
+
+00:00:07.910 --> 00:00:11.570
+MPZF checks the file and row counts
+
+00:00:11.600 --> 00:00:13.470
+against the totals you expect.
+
+00:00:14.060 --> 00:00:15.670
+When do readers see it?
+
+00:00:15.930 --> 00:00:18.280
+Queries see the last published version
+
+00:00:18.310 --> 00:00:21.740
+until you activate the whole batch in one transaction.
+
+00:00:22.080 --> 00:00:23.780
+Did the load commit?
+
+00:00:23.920 --> 00:00:27.280
+After a timeout, retry the same request.
+
+00:00:27.420 --> 00:00:29.780
+The same rows won’t load twice.
+
+00:00:30.130 --> 00:00:31.250
+What changed?
+
+00:00:31.700 --> 00:00:34.830
+The log shows values before and after each update,
+
+00:00:35.180 --> 00:00:37.790
+and keeps the last values of deleted records.
+
+00:00:38.160 --> 00:00:40.370
+Why scan the whole table again?
+
+00:00:40.750 --> 00:00:43.950
+Each downstream job can read just the changes
+
+00:00:43.980 --> 00:00:45.330
+since its own checkpoint.
+
+00:00:46.130 --> 00:00:47.290
+MPZF.
+
+00:00:47.680 --> 00:00:51.710
+A dbt package for DuckDB and Snowflake.
