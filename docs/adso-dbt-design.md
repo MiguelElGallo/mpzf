@@ -57,9 +57,17 @@ The shared `_mpzf_requests` table holds one row per `(object_name, request_id)`.
 
 Package numbers start at one and must be consecutive. Package-local row numbers also start at one. `_mpzf_request_parts` records the request-wide offset, row count and supplied digest for each accepted package. Replaying a committed package with the same digest returns its receipt in `Writing`, `Loaded` and `Activated`. A different digest for the same package fails. A producer closes the load with its expected totals, including `0` packages and `0` rows for an empty delivery.
 
-When migrating from 0.1 or 0.2, pause old load and activation clients before upgrading them. Version 0.1 activators recognized only `Loaded` as pending and could otherwise skip a new `Writing` request. Provisioning fills in IDs on already queued rows from the existing receipt and sequence. A write to an older object can also trigger its upgrade. The read-only status and JSON delta operations can inspect older receipts and images before migration. [Upgrade from 0.1 or 0.2](../README.md#upgrade-to-110)
+When migrating from 0.1 or 0.2, pause old load and activation clients before upgrading them. Version 0.1 activators recognized only `Loaded` as pending and could otherwise skip a new `Writing` request. Provisioning fills in IDs on already queued rows from the existing receipt and sequence. A write to an older object can also trigger its upgrade. The read-only status and JSON delta operations can inspect older receipts and images before migration. [Upgrade from 0.1 or 0.2](../README.md#upgrade-to-111)
 
 SAP's ADSO write interface documents both one-step writes and a caller-managed open, send-packages, close sequence. Its NDSO administration guide describes monitoring the load and selecting a completed load for activation. The state names, expected-count checks and per-object FIFO rule above are the package's implementation. [SAP ADSO write interface](https://help.sap.com/docs/SAP_BW4HANA/107a6e8a38b74ede94c833ca3b7b6f51/8127edbcf2fa488ba04dfc1751d5261d.html) · [SAP NDSO request management](https://help.sap.com/doc/ea232fa98d6d49bbbbab616287b541a2/2.0_corr/en-US/1c6a7e4fc71c4ad4a4926733599df4c7.html)
+
+## Check managed storage before publishing
+
+Before loading or activating a request, MPZF checks the ownership markers and column layouts of the inbound, active and change-log tables. Provisioning also checks their primary keys. For example, a stage with `decimal(12,2)` values can still lose cents if someone changed a managed table to `decimal(12,1)`. The writer rejects that mismatch. Cancellation checks the inbound ownership marker before deleting any rows.
+
+The writer checks for leftover rows when allocating a sequence or appending beyond the recorded row count. Multipart finish, cancellation and activation check the queued count, consecutive ordinals, exact request ID, operations and value rules inside the transaction. Activation checks the sequence against the counters and rejects existing images anywhere between the prior checkpoint (exclusive) and the request (inclusive), including cancelled sequences.
+
+These checks catch structural damage. A valid replacement value substituted for the original can still pass. Restrict changes to the managed tables and verify the source manifest independently. If a check fails after a database restore, pause writers and recover a consistent set of tables and receipts before retrying the original request.
 
 ## Recover an interrupted load
 
@@ -78,7 +86,7 @@ Later requests for that ADSO wait in sequence. Other ADSOs have independent queu
 
 ## Cancel an unfinished delivery
 
-Use `mpzf_cancel_load` when the original delivery cannot be completed. First upgrade the writers and provision the shared audit columns. Stop the producer for that request and confirm the status is `Writing`. Cancellation permanently removes its queued rows. [Upgrade and setup](../README.md#upgrade-to-110)
+Use `mpzf_cancel_load` when the original delivery cannot be completed. First upgrade the writers and provision the shared audit columns. Stop the producer for that request and confirm the status is `Writing`. Cancellation permanently removes its queued rows. [Upgrade and setup](../README.md#upgrade-to-111)
 
 To try this after the DuckDB walkthrough, open a fresh request in `examples/consumer`. For an interrupted delivery, start with the status check and use the original request ID.
 
@@ -172,6 +180,16 @@ On an original 0.1 schema, `mpzf_delta_sql` can read the original history before
 Snowflake exposes these three timestamps with a UTC offset, including instants recovered from an older receipt with a different offset. DuckDB stores the instant as `TIMESTAMPTZ` and displays it in the reader's session time zone. On either adapter, use `mpzf.mpzf_utc_timestamp(expression)` for a UTC string ending in `Z`.
 
 The warehouse samples the time during the write. Readers see the result after commit. DuckDB uses the transaction start time. Snowflake evaluates `CURRENT_TIMESTAMP` once for the statement that receives a package or stamps the activation receipt. [DuckDB timestamp functions](https://duckdb.org/docs/2.0/sql/functions/timestamptz) · [Snowflake context functions](https://docs.snowflake.com/en/sql-reference/functions-context)
+
+## DuckDB verification plan
+
+Run the [acceptance suite](../tests/acceptance/README.md) against a fresh database. Use the [cycle results](adso-verification.md#duckdb-edge-cases) to identify the cases covered by each check.
+
+1. **Check the input contract before accepting data.** Change one field, ordinal or column type at a time. Require the specific input error, an empty queue and no receipt. Load the corrected delivery under the same ID and verify that it receives sequence 1.
+2. **Check recovery across connections.** Remove a committed stage before retrying. Force a failure while recording a multipart receipt. Compare the part ledger, request, queued rows and timestamps before retrying the same package.
+3. **Check what reports see.** Reverse physical input order while retaining the supplied ordinals. Compare the active rows and ordered changes in tables and generated views with the hand-written expectations. A replacement that restores the prior value must preserve its timestamp and produce zero images for that key.
+4. **Check consumer progress.** Split a fixed export at a cancelled sequence after a later activation commits. Compare both intervals with the whole export, including their terminal cursors. Test sequence exhaustion last in the disposable database.
+5. **Repeat the complete suite.** Include both legacy upgrades and the existing activation and cancellation rollback tests. Record which adapters ran and keep historical release results separate.
 
 ## SAP source decisions
 

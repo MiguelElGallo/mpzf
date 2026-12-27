@@ -70,6 +70,11 @@ def check_image_groups(events):
             shape in (["new"], ["delete"], ["before", "after"]),
             f"invalid image group {identity}: {shape}",
         )
+        if shape == ["before", "after"]:
+            require(
+                images[0]["data"] != images[1]["data"],
+                f"unchanged row emitted update images at {identity}",
+            )
         require(
             len({key(event["data"]) for event in images}) == 1,
             f"mixed keys at {identity}",

@@ -85,7 +85,7 @@ YAML
 cat > packages.yml <<'YAML'
 packages:
   - git: "https://github.com/MiguelElGallo/mpzf.git"
-    revision: "v1.1.0"
+    revision: "v1.1.1"
 YAML
 export LAB_DB="$PWD/lab.duckdb"
 test ! -e "$LAB_DB" && dbt deps --profiles-dir .

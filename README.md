@@ -10,7 +10,7 @@ MPZF calls each managed dataset an **advanced DataStore Object (ADSO)**, a conce
 
 [DuckDB command reference](examples/consumer/README.md) · [Install in an existing project](#use-it-in-an-existing-dbt-project) · [Run on Snowflake](docs/snowflake.md) · [See the verified results](docs/adso-verification.md)
 
-**New in [1.1.0](https://github.com/MiguelElGallo/mpzf/releases/tag/v1.1.0)** · [Check destinations before a build](#check-destinations-before-a-build), [export a fixed interval with a checkpoint](docs/adso-dbt-design.md#export-a-fixed-interval-with-a-checkpoint) and [cancel an unfinished request](docs/adso-dbt-design.md#cancel-an-unfinished-delivery). Existing projects should follow the [upgrade steps](#upgrade-to-110) before using cancellation.
+**[Version 1.1.1](https://github.com/MiguelElGallo/mpzf/releases/tag/v1.1.1)** checks managed table layouts before loading and rechecks queued rows before publishing. If a correction disappears from the queue, activation stops and the last published value stays visible. [Upgrade an existing project](#upgrade-to-111) · [Verification results](docs/adso-verification.md#version-111)
 
 ## Watch the examples
 
@@ -54,7 +54,7 @@ Add the Git dependency to `packages.yml`. The bundled DuckDB example uses a [loc
 ```yaml
 packages:
   - git: "https://github.com/MiguelElGallo/mpzf.git"
-    revision: "v1.1.0"
+    revision: "v1.1.1"
 ```
 
 Keep `models` in your project's `model-paths`. For example, an inventory ADSO needs this entry in your `dbt_project.yml`.
@@ -117,10 +117,14 @@ on-run-start:
 
 The hook checks the resolved destinations of enabled models, seeds and snapshots across the project, even outside the build selection. It compares aliases in the target database and schema with the reserved names, including case variants. It skips ephemeral models. An alias like `OLD_STOCK__ACTIVE` blocks a full refresh even if you have removed `old_stock` from the registry. Rename the alias or move the unrelated model to another schema. Restrict direct DDL and review custom SQL separately, since it can write to destinations outside dbt's graph. [Example project](examples/consumer/dbt_project.yml)
 
-## Upgrade to 1.1.0
+## Upgrade to 1.1.1
+
+**From 1.1.0**, pin `v1.1.1` in each writer's `packages.yml` and run `dbt deps`. Keep your existing tables, generated views and request IDs. This patch requires no schema migration. If you compare CLI output as text, DuckDB fractions such as `.50` now include a leading zero (`0.50`). SQL column types stay the same.
+
+**From earlier versions**, follow all five steps below.
 
 1. Pause load and activation jobs that share the target schema. Upgrade all writers before using cancellation. Older clients may return a saved package receipt for a cancelled request.
-2. Set the MPZF revision in each project's `packages.yml` to `v1.1.0` and run `dbt deps`. Use the existing target with the exact database and schema spelling from the catalog.
+2. Set the MPZF revision in each project's `packages.yml` to `v1.1.1` and run `dbt deps`. Use the existing target with the exact database and schema spelling from the catalog.
 3. Run `dbt run-operation mpzf.mpzf_check_destinations` in each project. Resolve any conflicts. To repeat the check on future builds, [enable the hook](#check-destinations-before-a-build).
 4. With the provisioning role, run `dbt run-operation mpzf.mpzf_create_registered --args '{name: inventory}'` for each registered ADSO, substituting its name. This adds nullable `cancelled_at` and `cancel_reason` columns to the shared request table. You can repeat provisioning after an interruption.
 5. If upgrading from 0.1 or 0.2, complete the [additional view upgrade](#from-01-or-02) below. Run your build and verify the reports and queued requests before resuming the writers.

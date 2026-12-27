@@ -46,7 +46,7 @@ bundle under the current project's `models/adsos/<name>/`. Pass
 `--project-dir` to target another project, and use `--target`, `--profile`,
 `--profiles-dir` or `--dbt` as needed. An identical bundle is a no-op.
 For customized models, preview the bundle and merge changes in place so
-dbt can resolve downstream references. [Upgrade instructions](../../README.md#upgrade-to-110)
+dbt can resolve downstream references. [Upgrade instructions](../../README.md#upgrade-to-111)
 
 To inspect the bundle without writing files, run the macro directly.
 

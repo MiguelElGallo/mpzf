@@ -116,7 +116,7 @@
     mpzf.mpzf_assert(exists ~ ' or exists (select 1 from ' ~ objects ~ ' where ' ~ object_filter
       ~ " and state = 'Ready' and last_load_seq < 9223372036854775807)",
       'object is not ready or request sequence exhausted: ' ~ name),
-    allocate, register
+    allocate, mpzf.mpzf_assert_unused_sequence(name, request), register
   ]) %}
   {% do mpzf.mpzf_request_status_result(name, request_id) %}
 {%- endmacro %}
@@ -224,9 +224,27 @@
       'stage ordinals must be unique and contiguous from one for ' ~ name ~ ' ' ~ request_id),
     mpzf.mpzf_assert(retry ~ ' or (select input_rows from ' ~ request ~ ' r) <= 9223372036854775807 - (select count(*) from ' ~ stage ~ ')',
       'request row ordinal overflow for ' ~ name ~ ' ' ~ request_id),
+    mpzf.mpzf_assert(retry ~ ' or (select p.input_rows = 0 from (' ~ part_rows ~ ') p)',
+      'inbound rows exceed the recorded offset for ' ~ name ~ ' ' ~ request_id, 'BACKEND'),
     insert_rows, register_part, advance
   ]) %}
   {% do mpzf.mpzf_part_result(name, request_id, saved[1], part, mpzf.mpzf_saved_part(part_sql, name, request_id)) %}
+{%- endmacro %}
+
+{% macro mpzf_assert_inbound(definition, request_id, request, seq) -%}
+  {# A retry after the transition has a null seq and no longer needs the queue.
+     For a live request, validate every row before choosing the last one per key. #}
+  {% set valid %}
+    select count(*) = (select input_rows from {{ request }} r)
+      and count(distinct s."_mpzf_row") = count(*)
+      and coalesce(max(s."_mpzf_row"), 0) = count(*)
+      and count(case when {{ mpzf.mpzf_equal('s."_mpzf_request_id"', mpzf.mpzf_literal(request_id)) }}
+        and {{ mpzf.mpzf_valid_record(definition) }} then 1 end) = count(*)
+    from {{ mpzf.mpzf_relation(definition.name ~ '__inbound') }} s
+    where s."_mpzf_seq" = {{ seq }}
+  {% endset %}
+  {{ mpzf.mpzf_assert(seq ~ ' is null or (' ~ valid ~ ')',
+      'inbound rows do not match request totals or contract for ' ~ definition.name ~ ' ' ~ request_id, 'BACKEND') }}
 {%- endmacro %}
 
 {% macro mpzf_finish_load(name, request_id, expected_parts, expected_rows) -%}
@@ -235,24 +253,16 @@
   {% set expected_parts = mpzf.mpzf_integer(expected_parts, 'expected_parts') %}
   {% set expected_rows = mpzf.mpzf_integer(expected_rows, 'expected_rows') %}
   {% set object_row = mpzf.mpzf_require_ready(name) %}
-  {% do mpzf.mpzf_prepare_request_storage(name, fromjson(object_row[0]), object_row[1]) %}
+  {% set definition = fromjson(object_row[0]) %}
+  {% do mpzf.mpzf_prepare_request_storage(name, definition, object_row[1]) %}
   {% set requests = mpzf.mpzf_relation('_mpzf_requests') %}
   {% set parts = mpzf.mpzf_relation('_mpzf_request_parts') %}
-  {% set inbound = mpzf.mpzf_relation(name ~ '__inbound') %}
   {% set request_filter = mpzf.mpzf_request_filter(name, request_id) %}
   {% set request = '(' ~ mpzf.mpzf_receipt_sql(name, request_id) ~ ')' %}
   {% set writing = "(select seq from " ~ request ~ " r where state = 'Writing')" %}
   {% set part_totals %}
     select count(*) = {{ expected_parts }} and coalesce(sum(input_rows), 0) = {{ expected_rows }}
     from {{ parts }} where {{ request_filter }}
-  {% endset %}
-  {% set inbound_totals %}
-    select count(*) = {{ expected_rows }}
-      and count(distinct "_mpzf_row") = {{ expected_rows }}
-      and coalesce(min("_mpzf_row"), 1) = 1 and coalesce(max("_mpzf_row"), 0) = {{ expected_rows }}
-      and count(case when {{ mpzf.mpzf_equal('"_mpzf_request_id"', mpzf.mpzf_literal(request_id)) }}
-        then 1 end) = {{ expected_rows }}
-    from {{ inbound }} where "_mpzf_seq" = {{ writing }}
   {% endset %}
   {% set mark %}
     update {{ requests }} set state = 'Loaded', loaded_at = current_timestamp
@@ -266,8 +276,7 @@
       'request was created by mpzf_load: ' ~ name ~ ' ' ~ request_id),
     mpzf.mpzf_assert('(select input_rows from ' ~ request ~ ' r) = ' ~ expected_rows ~ ' and (' ~ part_totals ~ ')',
       'request parts or rows differ from expected totals for ' ~ name ~ ' ' ~ request_id),
-    mpzf.mpzf_assert(writing ~ ' is null or (' ~ inbound_totals ~ ')',
-      'inbound rows do not match request totals for ' ~ name ~ ' ' ~ request_id, 'BACKEND'),
+    mpzf.mpzf_assert_inbound(definition, request_id, request, writing),
     mark
   ]) %}
   {% do mpzf.mpzf_request_status_result(name, request_id) %}

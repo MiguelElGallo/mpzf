@@ -110,16 +110,26 @@
   {{ return(keys) }}
 {%- endmacro %}
 
-{% macro mpzf_verify_tables(tables, marker, definition) -%}
-  {% set comments = mpzf.mpzf_comments(tables.keys() | list) %}
+{% macro mpzf_verify_primary_keys(tables, definition) -%}
   {% for table in tables %}
-    {% if comments.get(table) != marker %}
-      {{ mpzf.mpzf_error('unmanaged or missing physical table: ' ~ table) }}
-    {% endif %}
     {% set actual_key = adapter.dispatch('mpzf_read_primary_key', 'mpzf')(table) %}
     {% if actual_key != mpzf.mpzf_table_primary_key(definition, table) %}
       {{ mpzf.mpzf_error('incompatible physical primary key on ' ~ table) }}
     {% endif %}
+  {% endfor %}
+{%- endmacro %}
+
+{% macro mpzf_verify_ownership(names, owner_token) -%}
+  {% set comments = mpzf.mpzf_comments(names) %}
+  {% for identifier in names %}
+    {% if comments.get(identifier) != owner_token %}
+      {{ mpzf.mpzf_error('unmanaged or missing physical table: ' ~ identifier) }}
+    {% endif %}
+  {% endfor %}
+{%- endmacro %}
+
+{% macro mpzf_verify_columns(names, definition, layouts) -%}
+  {% for table in names %}
     {% set expected = {} %}
     {% if table != definition.name ~ '__active' %}
       {% do expected.update({'_mpzf_seq': ['int64', 'NO'], '_mpzf_row': ['int64', 'NO']}) %}
@@ -136,7 +146,7 @@
       {% set nullable = column.name not in definition.primary_key and (column.nullable or table == definition.name ~ '__inbound') %}
       {% do expected.update({column.name: [column.type, 'YES' if nullable else 'NO']}) %}
     {% endfor %}
-    {% set actual = mpzf.mpzf_column_info(target.database, target.schema, table) %}
+    {% set actual = layouts[table] %}
     {% if actual | length != expected | length %}
       {{ mpzf.mpzf_error('unexpected physical table shape: ' ~ table) }}
     {% endif %}
@@ -224,7 +234,7 @@
       {{ mpzf.mpzf_error('incompatible definition for ' ~ name) }}
     {% endif %}
     {% do mpzf.mpzf_prepare_request_storage(name, definition, existing[1]) %}
-    {% do mpzf.mpzf_verify_tables(tables, existing[1], definition) %}
+    {% do mpzf.mpzf_verify_primary_keys(tables, definition) %}
     {{ return(none) }}
   {% endif %}
   {% set occupied = mpzf.mpzf_comments(tables.keys() | list) %}
@@ -281,7 +291,7 @@
     {% endfor %}
   {% endif %}
   {% do mpzf.mpzf_prepare_request_storage(name, definition, row[1]) %}
-  {% do mpzf.mpzf_verify_tables(tables, row[1], definition) %}
+  {% do mpzf.mpzf_verify_primary_keys(tables, definition) %}
   {% set ready %}
     update {{ objects }} set state = 'Ready'
     where {{ matching }} and {{ same_definition }} and state = 'Creating'

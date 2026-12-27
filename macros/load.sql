@@ -59,9 +59,8 @@
   {{ return(stage) }}
 {%- endmacro %}
 
-{% macro mpzf_stage_checks(stage, definition) -%}
-  {% set invalid_stage %}
-    select 1 from {{ stage }} s where not coalesce((
+{% macro mpzf_valid_record(definition) -%}
+    coalesce((
       s."_mpzf_row" between 1 and 9223372036854775807
       and ({{ mpzf.mpzf_equal('s."_mpzf_op"', "'upsert'") }} or {{ mpzf.mpzf_equal('s."_mpzf_op"', "'delete'") }})
       {% for col in definition.columns %}
@@ -79,6 +78,11 @@
         {% endif %}
       {% endfor %}
     ), false)
+{%- endmacro %}
+
+{% macro mpzf_stage_checks(stage, definition) -%}
+  {% set invalid_stage %}
+    select 1 from {{ stage }} s where not {{ mpzf.mpzf_valid_record(definition) }}
   {% endset %}
   {% set ordinals %}
     select 1 from {{ stage }} s
@@ -86,6 +90,18 @@
       or coalesce(max(s."_mpzf_row"), 0) <> count(*)
   {% endset %}
   {{ return([invalid_stage, ordinals]) }}
+{%- endmacro %}
+
+{% macro mpzf_assert_unused_sequence(name, request) -%}
+  {# An incomplete restore can leave rows without their corresponding receipt.
+     Check after allocation, while the guard and the counter update can roll back. #}
+  {% set occupied %}
+    select 1 from {{ mpzf.mpzf_relation(name ~ '__inbound') }} i
+    join {{ mpzf.mpzf_relation('_mpzf_objects') }} o on i."_mpzf_seq" = o.last_load_seq
+    where {{ mpzf.mpzf_equal('o.object_name', mpzf.mpzf_literal(name)) }}
+  {% endset %}
+  {{ mpzf.mpzf_assert('exists (select 1 from ' ~ request ~ ' r) or not exists (' ~ occupied ~ ')',
+      'inbound rows already exist for the new sequence of ' ~ name, 'BACKEND') }}
 {%- endmacro %}
 
 {% macro mpzf_load(name, request_id, sha256, stage_schema=none, stage_identifier=none, stage_database=none) -%}
@@ -157,7 +173,7 @@
         'invalid staged record type, operation or value for ' ~ name ~ ' ' ~ request_id),
     mpzf.mpzf_assert('not (' ~ absent ~ ') or not exists (' ~ stage_checks[1] ~ ')',
         'stage ordinals must be unique and contiguous from one for ' ~ name ~ ' ' ~ request_id),
-    allocate, insert_rows, register
+    allocate, mpzf.mpzf_assert_unused_sequence(name, request), insert_rows, register
   ]) %}
   {% do mpzf.mpzf_load_result(name, request_id, mpzf.mpzf_saved_request(name, request_id)) %}
 {%- endmacro %}

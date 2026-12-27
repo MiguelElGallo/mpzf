@@ -117,7 +117,10 @@
 {%- endmacro %}
 
 {% macro mpzf_emit(data) -%}
-  {% do log('MPZF_RESULT ' ~ tojson(data), info=true) %}
+  {# Keep each JSON record intact for readers that split on Unicode line breaks. #}
+  {% set payload = tojson(data) | replace('\u0085', '\\u0085')
+      | replace('\u2028', '\\u2028') | replace('\u2029', '\\u2029') %}
+  {% do log('MPZF_RESULT ' ~ payload, info=true) %}
 {%- endmacro %}
 
 {% macro mpzf_writer_supported() -%}
@@ -147,14 +150,30 @@
 {%- endmacro %}
 
 {% macro mpzf_column_info(database, schema, identifier) -%}
+  {{ return(mpzf.mpzf_columns_by_table(database, schema, [identifier])[identifier]) }}
+{%- endmacro %}
+
+{% macro mpzf_columns_by_table(database, schema, identifiers) -%}
+  {# Fetch all managed column layouts in one catalog query per write. #}
+  {% set result = {} %}
+  {% for identifier in identifiers %}
+    {% do result.update({identifier: []}) %}
+  {% endfor %}
   {% set sql %}
-    select column_name, data_type, numeric_precision, numeric_scale, is_nullable
+    select column_name, data_type, numeric_precision, numeric_scale, is_nullable, table_name
     from {% if target.type == 'snowflake' %}{{ mpzf.mpzf_q(database) }}.{% endif %}information_schema.columns
     where {{ mpzf.mpzf_equal('table_catalog', mpzf.mpzf_literal(database)) }}
       and {{ mpzf.mpzf_equal('table_schema', mpzf.mpzf_literal(schema)) }}
-      and {{ mpzf.mpzf_equal('table_name', mpzf.mpzf_literal(identifier)) }}
+      and (
+        {% for identifier in identifiers %}
+          {{ mpzf.mpzf_equal('table_name', mpzf.mpzf_literal(identifier)) }}{{ ' or ' if not loop.last }}
+        {% endfor %}
+      )
   {% endset %}
-  {{ return(run_query(sql).rows) }}
+  {% for row in run_query(sql).rows %}
+    {% do result[row[5]].append(row) %}
+  {% endfor %}
+  {{ return(result) }}
 {%- endmacro %}
 
 {% macro mpzf_matches_type(column, kind, strict_int64=false) -%}

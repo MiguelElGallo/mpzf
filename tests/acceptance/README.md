@@ -20,6 +20,20 @@ The runner writes tables and views in the selected schema. An external test targ
 
 The fixture check independently reconstructs active state from the request fixtures and compares it with replay of the expected change images.
 
+## Storage and recovery checks
+
+The local run deliberately narrows the decimal scale in each managed table, drops a timestamp column and changes an ownership marker. The next load must fail without consuming a sequence. It also removes or alters the winning correction in an accepted request. Each refusal must preserve the queue as found, the receipt, active rows, history and checkpoint. After repair, retrying must publish 125.00.
+
+The [partial restore cases](integrity_checks.py) use a separate object to check for leftover inbound rows, images at loaded or cancelled sequences and a counter behind the queue. An empty delivery must still be empty after repair and retry. The [CLI cases](delta_checks.py) distinguish literal escape sequences from Unicode line separators and check fractional decimals with up to 37 places.
+
+The local runner also runs the [generator tests](test_generator.py). Run them alone with `python3 -B tests/acceptance/test_generator.py` to check malformed bundles, interrupted recovery and concurrent editor changes without dbt.
+
+## Fixture and lifecycle coverage
+
+The [DuckDB verification plan](../../docs/adso-dbt-design.md#duckdb-verification-plan) and [twelve cycle results](../../docs/adso-verification.md#duckdb-edge-cases) describe the boundary checks. One-step deliveries reverse the physical column and row order while preserving the original ordinals. In `order_lines.r7`, a delete followed by restoration must leave the original timestamp unchanged. The fixture validator rejects identical before and after images.
+
+The local run deliberately fails a multipart receipt insert with a temporary unique index, verifies the previous packages and retries the append. At the end of the local run the test moves the order sequence counter to one below the signed 64-bit limit. This simulated jump runs only in the disposable local database. External targets skip it.
+
 The warehouse run uses typed staged relations with explicit input ordinals. It checks invalid ordinals and null keys, durable load and activation retries, request ID conflicts, FIFO activation, cursor bounds, and an empty request for each ADSO. Direct SQL reads compare the exact active, inbound, and change-log contents in the physical tables and generated views. The tests compare each active timestamp and each generated change image timestamp with the receipt for the corresponding activation. For active records, the expected timestamp comes from the most recent effective change to the full business key. The runner checks the generated model's source dependencies, verifies that a persisted delta SQL view follows the committed checkpoint and returns the same image timestamps, and compares the JSON delta with the existing fixtures. A full refresh runs with existing active rows, history, and a pending request. A final unselected `dbt build` exercises the entire consumer project with both ADSOs installed.
 
 The multipart tests use separate dbt invocations to observe committed inbound rows before request completion. They check shared request IDs, global row ordinals, exact change images, finish totals, retry receipts, and status timestamps. Inbound timestamps match the one-step receipt or the observed window for the individual package. A package retains its original timestamp through append and finish retries. An unfinished request blocks later activation in its own ADSO. The other ADSO has an independent request with the same ID and sequence number. The suite also activates an empty multipart request and checks that its checkpoint advances.
