@@ -68,7 +68,8 @@
     {% set insert %}
       insert into {{ stage }} values
       {% for record in records %}
-        ({{ record.row | int }}, {{ native_literal(record.op) }},
+        ({{ record.row | int if record.row is not none else 'null' }},
+         {{ native_literal(record.op) if record.op is not none else 'null' }},
          {% for col in columns %}
            {% set value = record.data.get(col.name) %}
            {% if value is none %}null
@@ -208,6 +209,85 @@
     {% endif %}
   {% endif %}
   {% do native_emit(snapshot) %}
+{% endmacro %}
+
+{% macro native_restore_fault(fault, restore=false) %}
+  {# Model an inconsistent restore on a separate object with two empty deliveries. #}
+  {% set inbound = native_relation('restored__inbound') %}
+  {% set journal = native_relation('restored__change_log') %}
+  {% if fault in ['inbound', 'foreign'] %}
+    {% if restore %}
+      {% do run_query('delete from ' ~ inbound ~ ' where "_mpzf_seq" = 1') %}
+    {% else %}
+      {% do run_query('insert into ' ~ inbound ~
+          " (_mpzf_seq, _mpzf_row, _mpzf_op, _mpzf_request_id, order_id, line_no, amount)
+          values (1, 1, 'upsert', " ~ native_literal('r1' if fault == 'inbound' else 'other') ~ ", 'A', 1, 5.25)") %}
+    {% endif %}
+  {% elif fault == 'counter' %}
+    {% do run_query('update ' ~ native_relation('_mpzf_objects') ~ ' set last_load_seq = '
+        ~ (2 if restore else 1) ~ " where object_name = 'restored'") %}
+  {% elif fault in ['cancelled', 'loaded'] %}
+    {% set seq = 1 if fault == 'cancelled' else 2 %}
+    {% if restore %}
+      {% do run_query('delete from ' ~ journal ~ ' where "_mpzf_seq" = ' ~ seq) %}
+    {% else %}
+      {% do run_query('insert into ' ~ journal ~
+          " (_mpzf_seq, _mpzf_row, _mpzf_part, _mpzf_image, order_id, line_no, amount)
+          values (" ~ seq ~ ", 1, 0, 'new', 'A', 1, 5.25)") %}
+    {% endif %}
+  {% else %}
+    {{ exceptions.raise_compiler_error('Unknown test restore fault') }}
+  {% endif %}
+{% endmacro %}
+
+{% macro native_storage_fault(fault, restore=false) %}
+  {# Used only in the disposable local project. Column changes run on empty tables. #}
+  {% set inbound = native_relation('order_lines__inbound') %}
+  {% if fault in ['inbound', 'active', 'change_log'] %}
+    {% do run_query('alter table ' ~ native_relation('order_lines__' ~ fault)
+        ~ ' alter column amount type decimal(12,' ~ (2 if restore else 1) ~ ')') %}
+  {% elif fault == 'timestamp' %}
+    {% do run_query('alter table ' ~ inbound ~
+        (' add column "_mpzf_received_at" timestamptz' if restore else ' drop column "_mpzf_received_at"')) %}
+  {% elif fault == 'owner' %}
+    {% set marker = run_query("select owner_token from " ~ native_relation('_mpzf_objects')
+        ~ " where object_name = 'order_lines'").rows[0][0] if restore else 'other' %}
+    {% do run_query('comment on table ' ~ inbound ~ ' is ' ~ native_literal(marker)) %}
+  {% else %}
+    {{ exceptions.raise_compiler_error('Unknown test storage fault') }}
+  {% endif %}
+{% endmacro %}
+
+{% macro native_finish_fault(enabled) %}
+  {# Row 4 still carries its non-key values, so it cannot be a delete. #}
+  {% set query %}
+    update {{ native_relation('line_notes__inbound') }}
+    set "_mpzf_op" = {{ native_literal('delete' if enabled else 'upsert') }}
+    where "_mpzf_seq" = 1 and "_mpzf_row" = 4
+  {% endset %}
+  {% do run_query(query) %}
+{% endmacro %}
+
+{% macro native_queue_fault(fault, restore=false) %}
+  {# Preserve the original timestamp and values for a retry on another connection. #}
+  {% set inbound = native_relation('order_lines__inbound') %}
+  {% set backup = native_relation('native_saved_correction') %}
+  {% set changes = {
+    'missing': 'delete from ' ~ inbound,
+    'ordinal': 'update ' ~ inbound ~ ' set "_mpzf_row" = 3',
+    'id': 'update ' ~ inbound ~ " set _mpzf_request_id = 'r2 '",
+    'operation': 'update ' ~ inbound ~ " set _mpzf_op = 'replace'",
+    'delete_payload': 'update ' ~ inbound ~ " set _mpzf_op = 'delete'",
+    'required': 'update ' ~ inbound ~ ' set amount = null'
+  } %}
+  {% if restore %}
+    {% do run_query('delete from ' ~ inbound ~ ' where "_mpzf_seq" = 2') %}
+    {% do run_query('insert into ' ~ inbound ~ ' select * from ' ~ backup) %}
+    {% do run_query('drop table ' ~ backup) %}
+  {% else %}
+    {% do run_query('create table ' ~ backup ~ ' as select * from ' ~ inbound ~ ' where "_mpzf_seq" = 2') %}
+    {% do run_query(changes[fault] ~ ' where "_mpzf_seq" = 2 and "_mpzf_row" = 2') %}
+  {% endif %}
 {% endmacro %}
 
 {% macro native_activation_fault(enabled) %}
@@ -392,4 +472,24 @@
   {% endfor %}
   {% set epoch = run_query('select epoch from ' ~ native_relation('_mpzf_guard')).rows[0][0] %}
   {% do native_emit({'images': images, 'column': last_column[0], 'type': last_column[1], 'epoch': epoch}) %}
+{% endmacro %}
+
+{% macro native_append_fault(enabled) %}
+  {# Fail the part receipt insert after the new rows have reached inbound. #}
+  {% set index = 'native_acceptance_append_failure' %}
+  {% if enabled %}
+    {% set query %}
+      create unique index {{ index }} on {{ native_relation('_mpzf_request_parts') }}
+      (object_name, request_id, (case when part = 3 then 1 else part end))
+    {% endset %}
+  {% else %}
+    {% set query %}drop index {{ native_relation(index) }}{% endset %}
+  {% endif %}
+  {% do run_query(query) %}
+{% endmacro %}
+
+{% macro native_last_sequence() %}
+  {# Only used at the end of the disposable local DuckDB run. #}
+  {% do run_query("update " ~ native_relation('_mpzf_objects')
+      ~ " set last_load_seq = 9223372036854775806 where object_name = 'order_lines'") %}
 {% endmacro %}

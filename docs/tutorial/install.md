@@ -11,7 +11,7 @@ Pin the release in `packages.yml`.
 ```yaml
 packages:
   - git: "https://github.com/MiguelElGallo/mpzf.git"
-    revision: "v1.1.0"
+    revision: "v1.1.1"
 ```
 
 Register a dataset and the destination check in `dbt_project.yml`. This example holds one stock level per warehouse and SKU.

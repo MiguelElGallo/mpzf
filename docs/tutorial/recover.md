@@ -110,6 +110,9 @@ Messages that start with `MPZF_INPUT` mean the input or the order of operations 
 | `invalid staged record type, operation or value` | Look for a null key, a null in a required column, a delete with values, or an `_mpzf_op` other than `upsert` or `delete`. |
 | `stage ordinals must be unique and contiguous from one` | `_mpzf_row` has gaps or duplicates, or doesn't start at 1. |
 | `missing staged column`, `unexpected staged column` or `must have type` | The stage doesn't match the registered columns. On Snowflake, also check for unquoted column names. |
+| `inbound rows do not match request` | The queued rows failed a count, ordinal, request ID or value check. Pause writers. Compare the inbound view and receipt with the original input. Have the database owner restore consistent data from a trusted backup before retrying the same request. |
+| `inbound rows already exist`, `inbound rows exceed`, `outside the pending range` or `unpublished images` | The queue, counters or history disagree with the receipts. Pause writers and check whether all managed tables were restored together. Ask the database owner to recover a consistent set. |
+| `incompatible physical column`, `unexpected physical table shape` or `unmanaged or missing physical table` | Check the target. A managed table may have been altered or replaced. Pause writers and have the database owner verify the schema, ownership marker and data before retrying. Changing a decimal column back cannot recover lost digits. |
 | `unknown object` | The dataset isn't provisioned in this target. Check the target, then run `mpzf_create_registered`. |
 | `incompatible definition` | The registered columns or key changed. [Create a new dataset](install.md#change-a-schema-later). |
 | `must be an existing schema with exact catalog spelling` | Create the schema, or fix the case in your profile. |

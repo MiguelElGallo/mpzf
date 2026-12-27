@@ -68,7 +68,7 @@ Run these with `dbt run-operation`, for example `mpzf.mpzf_load`. Every operatio
 | `mpzf_append_load` | Accepts a stage, consecutive part number starting at 1 and part digest. An empty part counts as a part. |
 | `mpzf_finish_load` | Checks `expected_parts` and `expected_rows` against accepted input. A successful finish moves the request to `Loaded`. |
 | `mpzf_request_status` | Looks up a request by dataset and request ID. Returns its state, counts and whether it can be activated. |
-| `mpzf_activate` | Publishes the eligible request and returns its counts and checkpoint. |
+| `mpzf_activate` | Rechecks the queued row count, ordinals, request IDs and row rules. Publishes the eligible request and returns its counts and checkpoint. |
 | `mpzf_cancel_load` | Cancels a multipart request in `Writing`. Requires a nonblank reason. |
 | `mpzf_delta` | Reads changes after an exclusive lower bound through an inclusive upper bound and returns a final checkpoint. |
 
@@ -82,7 +82,7 @@ Run these with `dbt run-operation`, for example `mpzf.mpzf_load`. Every operatio
 | `mpzf_cancel_load` | `reason` |
 | `mpzf_delta` | Optional `after` and `through`, each a cursor such as `records@2` or a sequence number |
 
-`sha256` is 64 hexadecimal digits in either case. `stage_database` defaults to the target database. A request ID can be any nonempty string. Quote IDs that look like dates or numbers, because YAML can read them as another type.
+`sha256` is 64 hexadecimal digits in either case. `stage_database` defaults to the target database. A request ID must be a nonempty string without a NUL character. Quote IDs that look like dates or numbers, because YAML can read them as another type.
 
 ### Setup operations
 

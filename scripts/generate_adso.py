@@ -19,6 +19,13 @@ RELATIONS = ("inbound", "active", "change_log")
 CHANGE_LOG_BACKUP = ".mpzf-original-change-log"
 
 
+def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate ADSO bundle field or filename")
+    return fields
+
+
 def read_bundle(output: str, name: str) -> dict[str, str]:
     messages = [
         line.strip()[len(MARKER) :]
@@ -27,7 +34,7 @@ def read_bundle(output: str, name: str) -> dict[str, str]:
     ]
     if len(messages) != 1:
         raise ValueError("dbt must emit exactly one MPZF_ADSO_BUNDLE")
-    bundle = json.loads(messages[0])
+    bundle = json.loads(messages[0], object_pairs_hook=unique_fields)
     if not isinstance(bundle, dict) or set(bundle) != {"version", "name", "files"}:
         raise ValueError("invalid ADSO bundle")
     if (
@@ -41,7 +48,7 @@ def read_bundle(output: str, name: str) -> dict[str, str]:
     if not isinstance(files, dict) or set(files) != expected:
         raise ValueError("unexpected ADSO bundle files")
     if any(
-        not isinstance(content, str) or not content or "\0" in content
+        not isinstance(content, str) or not content.strip() or "\0" in content
         for content in files.values()
     ):
         raise ValueError("invalid ADSO bundle file content")
@@ -107,6 +114,28 @@ def publish(parent: int, name: str, files: dict[str, str]) -> None:
         raise ValueError(f"could not publish generated ADSO {name}: {error}") from error
 
 
+def restore_change_log(directory: int, filename: str) -> bool:
+    backup = os.stat(CHANGE_LOG_BACKUP, dir_fd=directory, follow_symlinks=False)
+    if not stat.S_ISREG(backup.st_mode):
+        raise ValueError(f"{CHANGE_LOG_BACKUP} must be a regular file")
+    try:
+        os.link(
+            CHANGE_LOG_BACKUP,
+            filename,
+            src_dir_fd=directory,
+            dst_dir_fd=directory,
+            follow_symlinks=False,
+        )
+    except FileExistsError:
+        # A previous restore may have stopped after linking, or an editor saved.
+        pass
+    current = os.stat(filename, dir_fd=directory, follow_symlinks=False)
+    if not os.path.samestat(backup, current):
+        return False
+    os.unlink(CHANGE_LOG_BACKUP, dir_fd=directory)
+    return True
+
+
 def upgrade_change_log(
     parent: int, directory: int, destination: Path, files: dict[str, str]
 ) -> bool:
@@ -142,17 +171,8 @@ def upgrade_change_log(
     if not unchanged(directory, pending):
         # The capture may itself contain an edit made after the initial check.
         # Restore it only if the editor hasn't since published another file.
-        try:
-            os.link(
-                backup,
-                filename,
-                src_dir_fd=directory,
-                dst_dir_fd=directory,
-                follow_symlinks=False,
-            )
-        except FileExistsError as error:
-            raise ValueError(conflict) from error
-        os.unlink(backup, dir_fd=directory)
+        if not restore_change_log(directory, filename):
+            raise ValueError(conflict)
         return False
 
     temporary = ".mpzf-" + uuid4().hex
@@ -186,24 +206,7 @@ def restore_change_log_before_parse(project: Path, name: str) -> None:
         ):
             fcntl.flock(parent, fcntl.LOCK_EX)
             with open_directory(name, parent) as existing:
-                backup = os.stat(
-                    CHANGE_LOG_BACKUP, dir_fd=existing, follow_symlinks=False
-                )
-                if not stat.S_ISREG(backup.st_mode):
-                    return
-                try:
-                    os.link(
-                        CHANGE_LOG_BACKUP,
-                        filename,
-                        src_dir_fd=existing,
-                        dst_dir_fd=existing,
-                        follow_symlinks=False,
-                    )
-                except FileExistsError:
-                    pass
-                current = os.stat(filename, dir_fd=existing, follow_symlinks=False)
-                if os.path.samestat(backup, current):
-                    os.unlink(CHANGE_LOG_BACKUP, dir_fd=existing)
+                restore_change_log(existing, filename)
     except FileNotFoundError:
         # Fresh projects and completed upgrades have no backup to repair.
         return

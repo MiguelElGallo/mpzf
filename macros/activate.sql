@@ -40,6 +40,12 @@
   {% set request = '(' ~ mpzf.mpzf_receipt_sql(name, request_id) ~ ')' %}
   {% set seq = "(select seq from " ~ request ~ " r where state = 'Loaded')" %}
   {% set fifo = mpzf.mpzf_pending_seq_sql(name) %}
+  {# Check the whole interval, including any skipped cancelled requests. #}
+  {% set prior_images %}
+    select 1 from {{ changes }} c
+    where c."_mpzf_seq" > (select checkpoint from {{ objects }} where {{ object_filter }})
+      and c."_mpzf_seq" <= {{ seq }}
+  {% endset %}
   {% set fifo_message %}
     {{ mpzf.mpzf_literal('MPZF_INPUT activate ' ~ name ~ ' ' ~ request_id ~ ' after earlier pending request ') }} ||
     coalesce((select request_id from {{ requests }} where {{ object_filter }} and seq = ({{ fifo }})), '')
@@ -122,6 +128,12 @@
     mpzf.mpzf_assert("exists (select 1 from " ~ request ~ " r where state in ('Loaded', 'Activated'))",
       'request input is still being written: ' ~ name ~ ' ' ~ request_id),
     mpzf.mpzf_assert(seq ~ ' is null or ' ~ seq ~ ' = (' ~ fifo ~ ')', fifo_message, expression=true),
+    mpzf.mpzf_assert_inbound(definition, request_id, request, seq),
+    mpzf.mpzf_assert(seq ~ ' is null or exists (select 1 from ' ~ objects ~ ' where ' ~ object_filter
+      ~ ' and checkpoint < ' ~ seq ~ ' and last_load_seq >= ' ~ seq ~ ')',
+      'request sequence is outside the pending range for ' ~ name, 'BACKEND'),
+    mpzf.mpzf_assert('not exists (' ~ prior_images ~ ')',
+      'change log already contains unpublished images for ' ~ name, 'BACKEND'),
     stamp_receipt, log_images, remove_rows, write_rows, discard_inbound, advance, mark
   ]) %}
   {% do mpzf.mpzf_activation_result(name, request_id, mpzf.mpzf_saved_request(name, request_id)) %}

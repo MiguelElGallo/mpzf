@@ -20,9 +20,44 @@ Three independent reviewers checked the guide and rechecked the revisions. All t
 
 Zensical 0.1.7 built all ten pages in strict mode. All 44 rendered shell blocks matched their sources, internal links and anchors resolved, and Chromium displayed each page at 390 and 1280 pixels wide. The exercises ran in zsh and Bash on separate DuckDB 2.0.1 files. [Build instructions](../CONTRIBUTING.md#preview-the-tutorial)
 
+## DuckDB edge cases
+
+On December 21, 2026, the baseline suite, twelve focused cycles and the expanded suite passed with Python 3.12.13 and dbt 2.0.17. A query through the dbt adapter returned DuckDB v2.0.1. Each focused run used a fresh on-disk database. The complete run also checked the 0.1 and 0.2 upgrade paths. This pass covered DuckDB only.
+
+| Cycle | Case added | Observed result |
+| ---: | --- | --- |
+| 1 | CLI cursor types and bounds | Boolean, negative, fractional, padded and overflowing bounds failed. Zero returned an empty interval with a checkpoint. |
+| 2 | Mixed valid and invalid rows | Nulls, zero and skipped ordinals, invalid operations, a missing amount and a delete carrying an amount left no receipt or partial load. |
+| 3 | Empty stages with schema drift | Missing and extra columns, wrong precision or scale and incorrect catalog spelling failed before loading. |
+| 4 | Retry after dropping the stage | An uppercase digest returned the original receipt. Malformed and conflicting digests failed. |
+| 5 | Reversed staging columns and input order | The supplied row numbers still selected 125.00 over 115.00. |
+| 6 | Multipart numbers | Invalid part numbers and expected totals left the request open with zero accepted parts. |
+| 7 | Forced failure while recording part 3 | The previous rows, timestamps, request and part ledger survived rollback. Retrying succeeded. |
+| 8 | [Seventh order delivery](../tests/acceptance/fixtures/order_lines.r7.ndjson) | Restoring line A2 kept its timestamp. B2 reached −9,999,999,999.99. A quoted Unicode key with a backslash survived unchanged. |
+| 9 | Two cancellations before any append | Trailing spaces distinguished both IDs and retry reasons. Neither cancellation advanced the checkpoint. |
+| 10 | Last signed 64-bit sequence | Both load APIs rejected another request. Retrying the last one succeeded and both exports preserved the full cursor. |
+| 11 | Deliberately redundant expected update | The fixture validator rejected an identical before/after pair. The valid seven-delivery replay matched DuckDB. |
+| 12 | Export split at a cancelled sequence | After a later activation, the first interval returned only a checkpoint and the second returned all three changes exactly once. |
+
+The fixture phase ended with 13 ordered images and three active keys for `order_lines`, plus 11 images and five keys for `line_notes`. The subsequent lifecycle checks use these states as inputs. [Verification plan](adso-dbt-design.md#duckdb-verification-plan) · [Run the suite](../tests/acceptance/README.md)
+
+## Version 1.1.1
+
+The patch was tested locally with Python 3.12.13, dbt 2.0.17 and DuckDB 2.0.1. Snowflake received a code review only for this patch. [Run the checks](../tests/acceptance/README.md#storage-and-recovery-checks) · [Storage checks and limits](adso-dbt-design.md#check-managed-storage-before-publishing)
+
+| Case | Observed result |
+| --- | --- |
+| Narrowed decimal scale, missing timestamp or changed ownership marker | Loading stopped before allocating a receipt. A changed inbound ownership marker also blocked cancellation. |
+| Missing final correction, invalid ordinal, different request ID, unsupported operation, invalid delete or missing amount | Activation preserved the previous value, receipt and checkpoint. After restoring the original rows, the same request published 125.00. |
+| Multipart row changed to a delete with values | Finish left the request open. Restoring the row allowed finish and activation. |
+| Partial restore | Neither load API adopted an orphan row. Append refused rows beyond its saved offset. Cancellation preserved a row carrying another request ID. A stale counter or change image, including one at a cancelled sequence, blocked activation. The repaired empty request published no changes. |
+| CLI values | Unicode line separators survived as one JSON record. Literal backslash escapes stayed distinct. DuckDB fractions kept a leading zero and up to 37 decimal places. |
+| Generator recovery | Duplicate fields, blank files and symlink backups were rejected. A retry preserved an editor's changes and recovered an interrupted file link. |
+| Upgrade from 1.1.0 | A fresh consumer kept the receipts, queued rows and history through a full refresh, replayed loads after stage removal and resumed a multipart load. Final reads showed two active rows, eight images and `inventory@5`. |
+
 ## Version 1.1.0
 
-On December 11–12, 2026, the [acceptance suite](../tests/acceptance/README.md#11-lifecycle-cases) passed on DuckDB 2.0.1 with dbt 2.0.17 and 2.0.19 and on Snowflake with dbt 2.0.17. [Install 1.1.0](../README.md#use-it-in-an-existing-dbt-project) · [Upgrade an existing project](../README.md#upgrade-to-110)
+On December 11–12, 2026, the [acceptance suite](../tests/acceptance/README.md#11-lifecycle-cases) passed on DuckDB 2.0.1 with dbt 2.0.17 and 2.0.19 and on Snowflake with dbt 2.0.17. [Install 1.1.0](https://github.com/MiguelElGallo/mpzf/blob/v1.1.0/README.md#use-it-in-an-existing-dbt-project) · [Upgrade an existing project](../README.md#upgrade-to-111)
 
 | Check | Observed result |
 | --- | --- |

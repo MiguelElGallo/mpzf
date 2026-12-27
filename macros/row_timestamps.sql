@@ -1,5 +1,8 @@
-{% macro mpzf_row_timestamp_marker() -%}
-  {% for column in mpzf.mpzf_column_info(target.database, target.schema, '_mpzf_objects') %}
+{% macro mpzf_row_timestamp_marker(columns=none) -%}
+  {% if columns is none %}
+    {% set columns = mpzf.mpzf_column_info(target.database, target.schema, '_mpzf_objects') %}
+  {% endif %}
+  {% for column in columns %}
     {% if column[0] | lower == 'row_timestamps_ready' %}
       {% if not mpzf.mpzf_matches_type(column, 'bool') %}
         {{ exceptions.raise_compiler_error('MPZF_BACKEND incompatible row timestamp storage marker') }}
@@ -14,12 +17,31 @@
   {% set inbound_name = name ~ '__inbound' %}
   {% set active_name = name ~ '__active' %}
   {% set changes_name = name ~ '__change_log' %}
+  {% set names = [inbound_name, active_name, changes_name] %}
+  {% do mpzf.mpzf_verify_ownership(names, owner_token) %}
+  {% set layouts = mpzf.mpzf_columns_by_table(target.database, target.schema, names + ['_mpzf_objects']) %}
+  {% set objects = mpzf.mpzf_relation('_mpzf_objects') %}
+  {% set object_filter = mpzf.mpzf_equal('object_name', mpzf.mpzf_literal(name)) %}
+  {% set owner_filter = mpzf.mpzf_equal('owner_token', mpzf.mpzf_literal(owner_token)) %}
+  {% if mpzf.mpzf_row_timestamp_marker(layouts['_mpzf_objects']) is not none %}
+    {% set ready_sql %}
+      select row_timestamps_ready from {{ objects }} where {{ object_filter }} and {{ owner_filter }}
+    {% endset %}
+    {% set ready = run_query(ready_sql).rows %}
+    {% if ready | length == 1 and ready[0][0] %}
+      {# A missing column on already upgraded storage is drift, not a legacy migration. #}
+      {% do mpzf.mpzf_verify_columns(names, definition, layouts) %}
+      {{ return(none) }}
+    {% endif %}
+  {% endif %}
+
+  {% set pending = 'not coalesce(row_timestamps_ready, false)' %}
   {% set stamps = {inbound_name: '_mpzf_received_at', active_name: '_mpzf_last_changed_at'} %}
   {% set request_column = namespace(info=none) %}
   {% set ddl = [] %}
   {% for identifier, stamp in stamps.items() %}
     {% set columns = {} %}
-    {% for column in mpzf.mpzf_column_info(target.database, target.schema, identifier) %}
+    {% for column in layouts[identifier] %}
       {% do columns.update({column[0]: column}) %}
     {% endfor %}
     {% if identifier == inbound_name %}
@@ -34,28 +56,6 @@
     {% endif %}
   {% endfor %}
 
-  {% set objects = mpzf.mpzf_relation('_mpzf_objects') %}
-  {% set object_filter = mpzf.mpzf_equal('object_name', mpzf.mpzf_literal(name)) %}
-  {% set owner_filter = mpzf.mpzf_equal('owner_token', mpzf.mpzf_literal(owner_token)) %}
-  {% set pending = 'not coalesce(row_timestamps_ready, false)' %}
-  {% if not ddl and request_column.info is not none and request_column.info[4] == 'NO'
-      and mpzf.mpzf_matches_type(request_column.info, 'text') and mpzf.mpzf_row_timestamp_marker() is not none %}
-    {% set ready_sql %}
-      select row_timestamps_ready from {{ objects }} where {{ object_filter }} and {{ owner_filter }}
-    {% endset %}
-    {% set ready = run_query(ready_sql).rows %}
-    {% if ready | length == 1 and ready[0][0] %}
-      {{ return(none) }}
-    {% endif %}
-  {% endif %}
-
-  {% set names = [inbound_name, active_name, changes_name] %}
-  {% set comments = mpzf.mpzf_comments(names) %}
-  {% for identifier in names %}
-    {% if comments.get(identifier) != owner_token %}
-      {{ mpzf.mpzf_error('unmanaged or missing physical table: ' ~ identifier) }}
-    {% endif %}
-  {% endfor %}
   {% do mpzf.mpzf_bootstrap() %}
   {% do mpzf.mpzf_prepare_inbound_request_ids(name, inbound_name, request_column.info) %}
 
@@ -104,4 +104,6 @@
   {% endif %}
   {% do mpzf.mpzf_transaction([mpzf.mpzf_guard(), mpzf.mpzf_guard_check()] + ddl
       + [backfill_inbound, backfill_active, finish]) %}
+  {% do mpzf.mpzf_verify_columns(names, definition,
+      mpzf.mpzf_columns_by_table(target.database, target.schema, names)) %}
 {%- endmacro %}

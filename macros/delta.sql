@@ -112,7 +112,17 @@
     {% set data = {} %}
     {% for column in definition.columns %}
       {% set value = image[loop.index0 + 4] %}
-      {% do data.update({column.name: (value | int if column.type == 'int64' and value is not none else value)}) %}
+      {% if value is not none and column.type == 'int64' %}
+        {% set value = value | int %}
+      {% elif value is not none and column.type.startswith('decimal(') %}
+        {# DuckDB can render DECIMAL(p,p) as .5 or -.5. Preserve every fractional digit. #}
+        {% if value.startswith('.') %}
+          {% set value = '0' ~ value %}
+        {% elif value.startswith('-.') %}
+          {% set value = '-0' ~ value[1:] %}
+        {% endif %}
+      {% endif %}
+      {% do data.update({column.name: value}) %}
     {% endfor %}
     {% do mpzf.mpzf_emit({'type': 'change', 'object': name, 'seq': image[0] | int, 'row': image[1] | int,
         'part': image[2] | int, 'image': image[3], 'data': data}) %}

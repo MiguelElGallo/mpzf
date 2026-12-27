@@ -11,6 +11,8 @@ import tempfile
 from decimal import Decimal
 from pathlib import Path
 
+from delta_checks import verify_delta_values
+from integrity_checks import verify_partial_restore
 from validate_fixtures import (
     EXPECTED,
     FIXTURES,
@@ -395,6 +397,8 @@ def load_multipart_first(dbt, definition, schema, load_later):
     equal_json(begin, status(dbt, args, "Writing", 1, 0, 0), "begin status")
     equal_json(dbt.operation("mpzf_begin_load", args), [begin], "begin retry")
     dbt.stage(definition, first)
+    if dbt.local:
+        verify_multipart_numbers(dbt, first_args, finish)
     dbt.operation("mpzf_append_load", second_args, expected_error="part must follow")
     (before_first,) = dbt.operation("native_inbound_stamps", {"name": name, "seq": 1})
     equal_json(before_first["stamps"], [], "no receive time for a rejected package")
@@ -474,6 +478,10 @@ def load_multipart_first(dbt, definition, schema, load_later):
         "rejected part is atomic",
     )
     dbt.stage(definition, local_second)
+    if dbt.local:
+        verify_append_rollback(
+            dbt, definition, second_args, after_empty, [*partial, *pending]
+        )
     equal_json(
         dbt.operation("mpzf_append_load", second_args),
         [
@@ -499,7 +507,22 @@ def load_multipart_first(dbt, definition, schema, load_later):
         {**finish, "expected_rows": len(records) + 1},
         expected_error="request parts or rows differ",
     )
-    status(dbt, args, "Writing", 1, len(records), 3)
+    writing = status(dbt, args, "Writing", 1, len(records), 3)
+    if dbt.local:
+        dbt.operation("native_finish_fault", {"enabled": True})
+        try:
+            dbt.operation(
+                "mpzf_finish_load",
+                finish,
+                expected_error=("MPZF_BACKEND", "inbound rows do not match request"),
+            )
+            equal_json(
+                dbt.operation("mpzf_request_status", args),
+                [writing],
+                "invalid payload leaves multipart request open",
+            )
+        finally:
+            dbt.operation("native_finish_fault", {"enabled": False})
     (loaded,) = dbt.operation("mpzf_finish_load", finish)
     equal_json(
         loaded, status(dbt, args, "Loaded", 1, len(records), 3), "finished status"
@@ -515,6 +538,286 @@ def load_multipart_first(dbt, definition, schema, load_later):
     )
     partial.extend(inbound_rows(definition, 1, "r1", second, second_stamp))
     return [*partial, *pending], loaded, first_args, first_receipt, finish
+
+
+def verify_cursor_inputs(dbt, definition):
+    name = definition["name"]
+    for bound in (False, True, -1, 0.5, f"{name}@01", f"{name}@9223372036854775808"):
+        dbt.operation(
+            "mpzf_delta",
+            {"name": name, "through": bound},
+            expected_error="invalid cursor",
+        )
+    equal_json(
+        dbt.operation("mpzf_delta", {"name": name, "after": 0, "through": f"{name}@0"}),
+        [footer(name, 0)],
+        "zero cursor on an empty journal",
+    )
+
+
+def verify_invalid_orders(dbt, definition, schema):
+    name = definition["name"]
+    args = load_args(name, "r1", "f" * 64, schema)
+    first, second = records_for(FIXTURES / "order_lines.r1.ndjson")
+    for record in (
+        {**second, "row": None},
+        {**second, "row": 0},
+        {**second, "op": None},
+        {**second, "op": "upsert "},
+        {**second, "op": "delete"},  # A delete must not supply an amount.
+        {**second, "data": {**second["data"], "amount": None}},
+    ):
+        dbt.stage(definition, [first, record])
+        dbt.operation("mpzf_load", args, expected_error="invalid staged record")
+    dbt.stage(definition, [first, {**second, "row": 3}])
+    dbt.operation("mpzf_load", args, expected_error="ordinals")
+    dbt.operation(
+        "mpzf_request_status",
+        {"name": name, "request_id": "r1"},
+        expected_error="unknown request",
+    )
+
+
+def verify_stage_schema(dbt, definition, schema):
+    name = definition["name"]
+    args = load_args(name, "r1", "f" * 64, schema)
+    order_id, line_no, amount = definition["columns"]
+    for columns, error in (
+        ([order_id, line_no], "missing staged column amount"),
+        (
+            [order_id, line_no, amount, {"name": "tax", "type": "text"}],
+            "unexpected staged column tax",
+        ),
+        (
+            [order_id, line_no, {**amount, "type": "decimal(12,3)"}],
+            "amount must have type decimal(12,2)",
+        ),
+        (
+            [order_id, line_no, {**amount, "type": "decimal(13,2)"}],
+            "amount must have type decimal(12,2)",
+        ),
+    ):
+        dbt.stage({**definition, "columns": columns}, [])
+        dbt.operation("mpzf_load", args, expected_error=error)
+    dbt.operation(
+        "mpzf_load",
+        {**args, "stage_identifier": STAGE.upper()},
+        expected_error="missing staged column _mpzf_row",
+    )
+
+
+def verify_storage_guard(dbt, definition, schema):
+    name = definition["name"]
+    first, second = records_for(FIXTURES / "order_lines.r1.ndjson")
+    first["data"]["amount"] = "123.56"
+    dbt.stage(definition, [first, second])
+    args = load_args(name, "r1", "f" * 64, schema)
+    for fault, error in (
+        ("inbound", "incompatible physical column order_lines__inbound.amount"),
+        ("active", "incompatible physical column order_lines__active.amount"),
+        ("change_log", "incompatible physical column order_lines__change_log.amount"),
+        ("timestamp", "unexpected physical table shape: order_lines__inbound"),
+        ("owner", "unmanaged or missing physical table: order_lines__inbound"),
+    ):
+        dbt.operation("native_storage_fault", {"fault": fault})
+        try:
+            dbt.operation("mpzf_load", args, expected_error=error)
+            dbt.operation(
+                "mpzf_request_status",
+                {"name": name, "request_id": "r1"},
+                expected_error="unknown request",
+            )
+        finally:
+            dbt.operation("native_storage_fault", {"fault": fault, "restore": True})
+        verify_state(dbt, definition, [])
+
+
+def verify_queued_correction(dbt, definition, args, pending, activated_at):
+    # Removing the last correction would otherwise publish 115.00 instead of 125.00.
+    receipt = status(dbt, args, "Loaded", 2, 2, 1)
+    history = stream(args["name"], 0, 1)
+    for fault in (
+        "missing",
+        "ordinal",
+        "id",
+        "operation",
+        "delete_payload",
+        "required",
+    ):
+        dbt.operation("native_queue_fault", {"fault": fault})
+        try:
+            before = dbt.operation("native_read", definition)
+            dbt.operation(
+                "mpzf_activate",
+                args,
+                expected_error=("MPZF_BACKEND", "inbound rows do not match request"),
+            )
+            equal_json(dbt.operation("native_read", definition), before, fault)
+            equal_json(dbt.operation("mpzf_request_status", args), [receipt], fault)
+            equal_json(
+                dbt.operation("mpzf_delta", {"name": args["name"]}), history, fault
+            )
+        finally:
+            dbt.operation("native_queue_fault", {"fault": fault, "restore": True})
+    verify_state(dbt, definition, history[:-1], pending, activated_at=activated_at)
+
+
+def verify_load_replay(dbt, args, receipt):
+    # The producer can retire its stage as soon as the load commits.
+    dbt.operation("native_drop_stage", {"identifier": STAGE})
+    retry = {
+        "name": args["name"],
+        "request_id": args["request_id"],
+        "sha256": args["sha256"].upper(),
+    }
+    equal_json(
+        dbt.operation("mpzf_load", retry), [receipt], "digest case and missing stage"
+    )
+    for digest in ("a" * 63, "0" * 63 + "g", "f" * 64 + " "):
+        dbt.operation(
+            "mpzf_load",
+            {**retry, "sha256": digest},
+            expected_error="exactly 64 hexadecimal digits",
+        )
+    dbt.operation(
+        "mpzf_load",
+        {**retry, "sha256": "0" * 64},
+        expected_error="request content differs",
+    )
+
+
+def verify_multipart_numbers(dbt, first_args, finish):
+    for part in (0, True, 1.5, "1", 2**63):
+        dbt.operation(
+            "mpzf_append_load",
+            {**first_args, "part": part},
+            expected_error="invalid part",
+        )
+    for field in ("expected_parts", "expected_rows"):
+        for bad in (-1, False, "0"):
+            dbt.operation(
+                "mpzf_finish_load",
+                {**finish, field: bad},
+                expected_error=f"invalid {field}",
+            )
+
+
+def verify_append_rollback(dbt, definition, append, writing, pending):
+    args = {"name": append["name"], "request_id": append["request_id"]}
+    ledger = dbt.operation("native_request_parts", args)
+    dbt.operation("native_append_fault", {"enabled": True})
+    try:
+        dbt.operation(
+            "mpzf_append_load",
+            append,
+            expected_error=("Duplicate key", "violates unique constraint"),
+        )
+        equal_json(
+            dbt.operation("native_request_parts", args),
+            ledger,
+            "append rollback preserves parts",
+        )
+        equal_json(
+            dbt.operation("mpzf_request_status", args),
+            [writing],
+            "append rollback preserves totals",
+        )
+        verify_state(dbt, definition, [], pending)
+    finally:
+        dbt.operation("native_append_fault", {"enabled": False})
+
+
+def verify_empty_cancellations(dbt, name, checkpoint):
+    # Distinct request IDs differ only by a trailing space.
+    first = {"name": name, "request_id": "vendor's return"}
+    second = {**first, "request_id": first["request_id"] + " "}
+    dbt.operation("mpzf_begin_load", first)
+    dbt.operation("mpzf_begin_load", second)
+    writing = status(dbt, first, "Writing", checkpoint + 1, 0, 0)
+    dbt.operation("native_storage_fault", {"fault": "owner"})
+    try:
+        dbt.operation(
+            "mpzf_cancel_load",
+            {**first, "reason": "withdrawn "},
+            expected_error="unmanaged or missing physical table",
+        )
+        equal_json(
+            dbt.operation("mpzf_request_status", first), [writing], "lost ownership"
+        )
+    finally:
+        dbt.operation("native_storage_fault", {"fault": "owner", "restore": True})
+    for args, seq in ((second, checkpoint + 2), (first, checkpoint + 1)):
+        cancel = {**args, "reason": "withdrawn "}
+        (receipt,) = dbt.operation("mpzf_cancel_load", cancel)
+        equal_json(
+            [
+                receipt[k]
+                for k in ("seq", "state", "parts", "input_rows", "cancel_reason")
+            ],
+            [seq, "Cancelled", 0, 0, cancel["reason"]],
+            "cancel before first part",
+        )
+        dbt.operation(
+            "mpzf_cancel_load",
+            {**args, "reason": "withdrawn"},
+            expected_error="cancellation reason differs",
+        )
+        equal_json(
+            dbt.operation("mpzf_cancel_load", cancel), [receipt], "exact reason retry"
+        )
+        if args == second:
+            equal_json(
+                dbt.operation("mpzf_request_status", first),
+                [writing],
+                "earlier request unchanged",
+            )
+    equal_json(
+        dbt.operation("mpzf_delta", {"name": name, "after": checkpoint}),
+        [footer(name, checkpoint)],
+        "consecutive cancellations preserve the checkpoint",
+    )
+
+
+def verify_sequence_limit(dbt, schema):
+    name = "order_lines"
+    maximum = 2**63 - 1
+    definition = manifest(name)
+    dbt.operation("native_last_sequence")
+    dbt.stage(definition, [])
+    args = load_args(name, "last", hashlib.sha256(b"").hexdigest(), schema)
+    (loaded,) = dbt.operation("mpzf_load", args)
+    equal_json(loaded["seq"], maximum, "last available request")
+    last = {"name": name, "request_id": "last"}
+    (activated,) = dbt.operation("mpzf_activate", last)
+    equal_json(activated["cursor"], f"{name}@{maximum}", "last activation")
+    for operation, request in (("mpzf_load", args), ("mpzf_begin_load", last)):
+        dbt.operation(
+            operation,
+            {**request, "request_id": "overflow"},
+            expected_error="request sequence exhausted",
+        )
+    equal_json(dbt.operation("mpzf_load", args), [loaded], "retry after exhaustion")
+    equal_json(
+        dbt.operation("mpzf_activate", last), [activated], "activation replay at limit"
+    )
+    equal_json(
+        dbt.operation("mpzf_delta", {"name": name, "after": f"{name}@{maximum}"}),
+        [footer(name, maximum)],
+        "last CLI checkpoint",
+    )
+    equal_json(
+        dbt.operation(
+            "native_read_export",
+            {
+                "name": name,
+                "columns": definition["columns"],
+                "after_seq": maximum - 1,
+                "through_seq": f"{name}@{maximum}",
+            },
+        ),
+        [export_rows(definition, [], {}, maximum)],
+        "last fixed SQL checkpoint",
+    )
 
 
 def run_object(dbt, warehouse, name):
@@ -548,6 +851,12 @@ def run_object(dbt, warehouse, name):
         "initial checkpoint",
     )
 
+    if dbt.local and name == "order_lines":
+        verify_cursor_inputs(dbt, definition)
+        verify_stage_schema(dbt, definition, schema)
+        verify_invalid_orders(dbt, definition, schema)
+        verify_storage_guard(dbt, definition, schema)
+
     first = records_for(FIXTURES / f"{name}.r1.ndjson")
     bad_args = load_args(name, "r1", "f" * 64, schema)
     dbt.stage(definition, [*first, first[-1]])
@@ -564,7 +873,8 @@ def run_object(dbt, warehouse, name):
         request = f"r{seq}"
         path = FIXTURES / f"{name}.{request}.ndjson"
         records = records_for(path)
-        dbt.stage(definition, records)
+        # The supplied ordinals and column names must determine the result.
+        dbt.stage({**definition, "columns": definition["columns"][::-1]}, records[::-1])
         args = load_args(
             name, request, hashlib.sha256(path.read_bytes()).hexdigest(), schema
         )
@@ -596,6 +906,8 @@ def run_object(dbt, warehouse, name):
         equal_json(
             dbt.operation("mpzf_load", first_args), [first_receipt], "load retry"
         )
+        if dbt.local:
+            verify_load_replay(dbt, first_args, first_receipt)
         _, _, second, second_loaded = load(2, blocked=True)
         pending = [
             *inbound_rows(definition, 1, "r1", first, first_loaded["loaded_at"]),
@@ -645,6 +957,8 @@ def run_object(dbt, warehouse, name):
             "cursor": f"{name}@{seq}",
         }
         if seq == 2 and warehouse["adapter"] == "duckdb" and name == "order_lines":
+            if dbt.local:
+                verify_queued_correction(dbt, definition, args, pending, activated_at)
             verify_activation_rollback(dbt, definition, args, pending, activated_at)
         equal_json(
             dbt.operation("mpzf_activate", args), [receipt], "activation receipt"
@@ -663,14 +977,14 @@ def run_object(dbt, warehouse, name):
             "through": f"{name}@{seq}",
         }
         equal_json(dbt.operation("mpzf_delta", bounded), wanted, "bounded delta")
-        other_pending = [row for row in pending if row[0] == 2] if seq == 1 else []
+        pending = [row for row in pending if row[0] != seq]
         if seq == 1:
             dbt.build(name, full_refresh=True)
         verify_state(
             dbt,
             definition,
             stream(name, 0, seq)[:-1],
-            other_pending,
+            pending,
             activated_at=activated_at,
         )
 
@@ -1167,6 +1481,19 @@ def verify_bounded_export(
     verify_state(dbt, definition, [*images, *changes], activated_at=activation_times)
     read_export(initial, frozen=True)
     read_export(initial, after_seq=1, through_seq=previous)
+    # Once the correction commits, the cancelled sequence is inside the
+    # published range. Splitting there must neither lose nor repeat a change.
+    cancelled_seq = corrected_seq - 1
+    read_export(
+        export_rows(definition, [], activation_times, cancelled_seq),
+        after_seq=previous,
+        through_seq=cancelled_seq,
+    )
+    read_export(
+        export_rows(definition, changes, activation_times, corrected_seq),
+        after_seq=cancelled_seq,
+        through_seq=corrected_seq,
+    )
     read_export(
         export_rows(definition, changes, activation_times, corrected_seq),
         after_seq=previous,
@@ -1207,7 +1534,6 @@ def verify_bounded_export(
 def verify_activation_rollback(dbt, definition, args, pending, activated_at):
     # The unique index accepts the current rows and rejects the correction's
     # replacement row after activation writes its before/after images.
-    remaining = [row for row in pending if row[0] == 2]
     equal_json(
         dbt.operation("native_activation_fault", {"enabled": True}),
         [{"fault_enabled": True}],
@@ -1223,10 +1549,10 @@ def verify_activation_rollback(dbt, definition, args, pending, activated_at):
             dbt,
             definition,
             stream(args["name"], 0, 1)[:-1],
-            remaining,
+            pending,
             activated_at=activated_at,
         )
-        status(dbt, args, "Loaded", 2, len(remaining), 1)
+        status(dbt, args, "Loaded", 2, len(pending), 1)
         equal_json(
             dbt.operation("mpzf_delta", {"name": args["name"]}),
             stream(args["name"], 0, 1),
@@ -1697,6 +2023,11 @@ def main():
     check_fixtures()
     if args.check_fixtures:
         return
+    if args.connection is None:
+        subprocess.run(
+            [sys.executable, "-B", str(Path(__file__).with_name("test_generator.py"))],
+            check=True,
+        )
     executable = shutil.which(args.dbt)
     if executable is None:
         parser.error("dbt executable was not found")
@@ -1728,6 +2059,19 @@ def main():
             verify_lifecycle_features(
                 dbt, warehouse, final_states[OBJECTS.index("line_notes")]
             )
+            if local:
+                verify_partial_restore(dbt, warehouse["schema"], STAGE)
+                verify_delta_values(dbt, warehouse["schema"], STAGE)
+                orders, history, activation_times = final_states[
+                    OBJECTS.index("order_lines")
+                ]
+                checkpoint = int(history[-1]["cursor"].split("@")[1])
+                verify_empty_cancellations(dbt, orders["name"], checkpoint)
+                verify_sequence_limit(dbt, warehouse["schema"])
+                verify_state(dbt, orders, history[:-1], activated_at=activation_times)
+                print(
+                    "DuckDB cancellation and sequence boundaries verified", flush=True
+                )
             dbt.operation("native_drop_stage", {"identifier": STAGE})
             print(
                 "Destination, cancellation and bounded export acceptance verified",
